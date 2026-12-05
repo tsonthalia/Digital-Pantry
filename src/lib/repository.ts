@@ -11,7 +11,6 @@ import {
   todayIsoDate,
 } from "./shelf-life.ts";
 import { sqliteStore } from "./storage/sqlite-store.ts";
-import { isSupabaseConfigured, supabaseStore } from "./storage/supabase-store.ts";
 import type { PantryDataStore } from "./storage/types.ts";
 import type {
   AddInventoryInput,
@@ -26,14 +25,6 @@ import type {
   ShelfLifeSuggestion,
   StorageLocation,
 } from "./types.ts";
-
-export function getStorageMode(): "supabase" | "sqlite" {
-  return isSupabaseConfigured() ? "supabase" : "sqlite";
-}
-
-function getStore(): PantryDataStore {
-  return isSupabaseConfigured() ? supabaseStore : sqliteStore;
-}
 
 function attachProductAndFreshness(
   item: InventoryItem,
@@ -52,683 +43,686 @@ function attachProductAndFreshness(
   };
 }
 
-export async function listProducts(query?: string): Promise<Product[]> {
-  const products = await getStore().getAllProducts();
-  if (!query || !query.trim()) return products;
+export function createPantryRepository(store: PantryDataStore) {
+  async function listProducts(query?: string): Promise<Product[]> {
+    const products = await store.getAllProducts();
+    if (!query || !query.trim()) return products;
 
-  const q = normalizeName(query);
-  return products.filter(
-    (p) =>
-      p.normalizedName.includes(q) ||
-      p.category.toLowerCase().includes(q) ||
-      p.aliases.some((alias) => normalizeName(alias).includes(q))
-  );
-}
+    const q = normalizeName(query);
+    return products.filter(
+      (p) =>
+        p.normalizedName.includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.aliases.some((alias) => normalizeName(alias).includes(q))
+    );
+  }
 
-export async function getProductById(id: string): Promise<Product | null> {
-  return getStore().getProductById(id);
-}
+  async function getProductById(id: string): Promise<Product | null> {
+    return store.getProductById(id);
+  }
 
-export async function findProductByNameOrAlias(name: string): Promise<Product | null> {
-  const normalized = normalizeName(name);
-  if (!normalized) return null;
+  async function findProductByNameOrAlias(name: string): Promise<Product | null> {
+    const normalized = normalizeName(name);
+    if (!normalized) return null;
 
-  const store = getStore();
-  const exact = await store.getProductByNormalizedName(normalized);
-  if (exact) return exact;
+    const exact = await store.getProductByNormalizedName(normalized);
+    if (exact) return exact;
 
-  const all = await store.getAllProducts();
-  for (const product of all) {
-    if (product.aliases.some((a) => normalizeName(a) === normalized)) {
-      return product;
+    const all = await store.getAllProducts();
+    for (const product of all) {
+      if (product.aliases.some((a) => normalizeName(a) === normalized)) {
+        return product;
+      }
     }
-  }
-  return null;
-}
-
-/**
- * Suggests product memory matches first, then built-in shelf-life presets.
- */
-export async function getSuggestionsForQuery(query: string): Promise<ShelfLifeSuggestion[]> {
-  const q = normalizeName(query);
-  if (!q) return [];
-
-  const catalogMatches = (await listProducts(q))
-    .slice(0, 5)
-    .map<ShelfLifeSuggestion>((p) => ({
-      productId: p.id,
-      matchedName: p.name,
-      source: "catalog",
-      category: p.category,
-      defaultLocation: p.defaultLocation,
-      defaultUnit: p.defaultUnit,
-      pantryDays: p.pantryDays,
-      fridgeDays: p.fridgeDays,
-      freezerDays: p.freezerDays,
-      openedPantryDays: p.openedPantryDays,
-      openedFridgeDays: p.openedFridgeDays,
-      refrigerateAfterOpening: p.refrigerateAfterOpening,
-      aliases: p.aliases,
-    }));
-
-  const seenNames = new Set(catalogMatches.map((m) => normalizeName(m.matchedName)));
-  const presetMatches = searchBuiltInPresets(q, 5).filter(
-    (preset) => !seenNames.has(normalizeName(preset.matchedName))
-  );
-
-  return [...catalogMatches, ...presetMatches].slice(0, 6);
-}
-
-export async function updateProduct(
-  id: string,
-  updates: Partial<{
-    name: string;
-    category: ProductCategory;
-    defaultLocation: StorageLocation;
-    defaultUnit: string;
-    pantryDays: number | null;
-    fridgeDays: number | null;
-    freezerDays: number | null;
-    openedPantryDays: number | null;
-    openedFridgeDays: number | null;
-    refrigerateAfterOpening: boolean;
-    aliases: string[];
-    notes: string | null;
-  }>
-): Promise<Product | null> {
-  const existing = await getProductById(id);
-  if (!existing) return null;
-
-  const nextName = updates.name?.trim() || existing.name;
-  const updated: Product = {
-    ...existing,
-    name: nextName,
-    normalizedName: normalizeName(nextName),
-    category: updates.category ?? existing.category,
-    defaultLocation: updates.defaultLocation ?? existing.defaultLocation,
-    defaultUnit: updates.defaultUnit?.trim() || existing.defaultUnit,
-    pantryDays: updates.pantryDays !== undefined ? updates.pantryDays : existing.pantryDays,
-    fridgeDays: updates.fridgeDays !== undefined ? updates.fridgeDays : existing.fridgeDays,
-    freezerDays: updates.freezerDays !== undefined ? updates.freezerDays : existing.freezerDays,
-    openedPantryDays:
-      updates.openedPantryDays !== undefined
-        ? updates.openedPantryDays
-        : existing.openedPantryDays,
-    openedFridgeDays:
-      updates.openedFridgeDays !== undefined
-        ? updates.openedFridgeDays
-        : existing.openedFridgeDays,
-    refrigerateAfterOpening:
-      updates.refrigerateAfterOpening !== undefined
-        ? updates.refrigerateAfterOpening
-        : existing.refrigerateAfterOpening,
-    aliases: updates.aliases ?? existing.aliases,
-    notes: updates.notes !== undefined ? updates.notes : existing.notes,
-    updatedAt: new Date().toISOString(),
-  };
-
-  await getStore().updateProductRow(updated);
-  return updated;
-}
-
-export async function listInventory(options?: {
-  location?: StorageLocation | "all" | "expiring";
-  query?: string;
-  referenceDate?: string;
-}): Promise<InventoryItemWithProduct[]> {
-  const store = getStore();
-  const [inventoryRows, products] = await Promise.all([
-    store.getAllInventoryItems(),
-    store.getAllProducts(),
-  ]);
-
-  const productMap = new Map<string, Product>();
-  for (const p of products) {
-    productMap.set(p.id, p);
+    return null;
   }
 
-  const refDate = options?.referenceDate ?? todayIsoDate();
-  let items: InventoryItemWithProduct[] = [];
-  for (const row of inventoryRows) {
-    const product = productMap.get(row.productId);
-    if (!product) continue;
-    items.push(attachProductAndFreshness(row, product, refDate));
+  async function getSuggestionsForQuery(query: string): Promise<ShelfLifeSuggestion[]> {
+    const q = normalizeName(query);
+    if (!q) return [];
+
+    const catalogMatches = (await listProducts(q))
+      .slice(0, 5)
+      .map<ShelfLifeSuggestion>((p) => ({
+        productId: p.id,
+        matchedName: p.name,
+        source: "catalog",
+        category: p.category,
+        defaultLocation: p.defaultLocation,
+        defaultUnit: p.defaultUnit,
+        pantryDays: p.pantryDays,
+        fridgeDays: p.fridgeDays,
+        freezerDays: p.freezerDays,
+        openedPantryDays: p.openedPantryDays,
+        openedFridgeDays: p.openedFridgeDays,
+        refrigerateAfterOpening: p.refrigerateAfterOpening,
+        aliases: p.aliases,
+      }));
+
+    const seenNames = new Set(catalogMatches.map((m) => normalizeName(m.matchedName)));
+    const presetMatches = searchBuiltInPresets(q, 5).filter(
+      (preset) => !seenNames.has(normalizeName(preset.matchedName))
+    );
+
+    return [...catalogMatches, ...presetMatches].slice(0, 6);
   }
 
-  if (options?.location && options.location !== "all") {
-    if (options.location === "expiring") {
-      items = items.filter(
-        (i) =>
-          i.freshnessStatus === "expired" ||
-          i.freshnessStatus === "urgent" ||
-          i.freshnessStatus === "soon"
-      );
-    } else {
-      items = items.filter((i) => i.location === options.location);
-    }
-  }
+  async function updateProduct(
+    id: string,
+    updates: Partial<{
+      name: string;
+      category: ProductCategory;
+      defaultLocation: StorageLocation;
+      defaultUnit: string;
+      pantryDays: number | null;
+      fridgeDays: number | null;
+      freezerDays: number | null;
+      openedPantryDays: number | null;
+      openedFridgeDays: number | null;
+      refrigerateAfterOpening: boolean;
+      aliases: string[];
+      notes: string | null;
+    }>
+  ): Promise<Product | null> {
+    const existing = await getProductById(id);
+    if (!existing) return null;
 
-  if (options?.query && options.query.trim()) {
-    const tokens = normalizeName(options.query).split(" ").filter(Boolean);
-    items = items.filter((item) => {
-      const haystack = [
-        item.product.name,
-        item.product.category,
-        item.location,
-        item.notes ?? "",
-        item.product.notes ?? "",
-        ...item.product.aliases,
-      ]
-        .join(" ")
-        .toLowerCase();
-      return tokens.every((token) => haystack.includes(token));
-    });
-  }
-
-  // Sort by soonest expiration first (items with no date last), then alphabetically
-  items.sort((a, b) => {
-    const aDays = a.daysUntilExpiration ?? Number.POSITIVE_INFINITY;
-    const bDays = b.daysUntilExpiration ?? Number.POSITIVE_INFINITY;
-    if (aDays !== bDays) return aDays - bDays;
-    return a.product.name.localeCompare(b.product.name);
-  });
-
-  return items;
-}
-
-export async function getInventoryItem(
-  id: string,
-  referenceDate: string = todayIsoDate()
-): Promise<InventoryItemWithProduct | null> {
-  const store = getStore();
-  const item = await store.getInventoryItemById(id);
-  if (!item) return null;
-  const product = await store.getProductById(item.productId);
-  if (!product) return null;
-  return attachProductAndFreshness(item, product, referenceDate);
-}
-
-export async function addInventoryItem(
-  input: AddInventoryInput
-): Promise<InventoryItemWithProduct> {
-  const trimmedName = input.name.trim();
-  if (!trimmedName) {
-    throw new Error("Item name is required");
-  }
-
-  const store = getStore();
-  const now = new Date().toISOString();
-  const addedAt = input.addedAt ?? todayIsoDate();
-
-  // 1. Resolve or create Product in catalog
-  let product: Product | null = input.productId
-    ? await getProductById(input.productId)
-    : await findProductByNameOrAlias(trimmedName);
-
-  const inferred = inferShelfLifeFromName(trimmedName, input.category ?? "other");
-
-  if (!product) {
-    const rules: ShelfLifeRules = {
-      category: input.category ?? inferred.category,
-      defaultLocation: input.location ?? inferred.defaultLocation,
-      defaultUnit: input.unit?.trim() || inferred.defaultUnit,
-      pantryDays: input.pantryDays !== undefined ? input.pantryDays : inferred.pantryDays,
-      fridgeDays: input.fridgeDays !== undefined ? input.fridgeDays : inferred.fridgeDays,
-      freezerDays: input.freezerDays !== undefined ? input.freezerDays : inferred.freezerDays,
+    const nextName = updates.name?.trim() || existing.name;
+    const updated: Product = {
+      ...existing,
+      name: nextName,
+      normalizedName: normalizeName(nextName),
+      category: updates.category ?? existing.category,
+      defaultLocation: updates.defaultLocation ?? existing.defaultLocation,
+      defaultUnit: updates.defaultUnit?.trim() || existing.defaultUnit,
+      pantryDays: updates.pantryDays !== undefined ? updates.pantryDays : existing.pantryDays,
+      fridgeDays: updates.fridgeDays !== undefined ? updates.fridgeDays : existing.fridgeDays,
+      freezerDays: updates.freezerDays !== undefined ? updates.freezerDays : existing.freezerDays,
       openedPantryDays:
-        input.openedPantryDays !== undefined
-          ? input.openedPantryDays
-          : inferred.openedPantryDays,
+        updates.openedPantryDays !== undefined
+          ? updates.openedPantryDays
+          : existing.openedPantryDays,
       openedFridgeDays:
-        input.openedFridgeDays !== undefined
-          ? input.openedFridgeDays
-          : inferred.openedFridgeDays,
+        updates.openedFridgeDays !== undefined
+          ? updates.openedFridgeDays
+          : existing.openedFridgeDays,
       refrigerateAfterOpening:
-        input.refrigerateAfterOpening !== undefined
-          ? input.refrigerateAfterOpening
-          : inferred.refrigerateAfterOpening,
+        updates.refrigerateAfterOpening !== undefined
+          ? updates.refrigerateAfterOpening
+          : existing.refrigerateAfterOpening,
+      aliases: updates.aliases ?? existing.aliases,
+      notes: updates.notes !== undefined ? updates.notes : existing.notes,
+      updatedAt: new Date().toISOString(),
     };
 
-    const newProduct: Product = {
+    await store.updateProductRow(updated);
+    return updated;
+  }
+
+  async function listInventory(options?: {
+    location?: StorageLocation | "all" | "expiring";
+    query?: string;
+    referenceDate?: string;
+  }): Promise<InventoryItemWithProduct[]> {
+    const [inventoryRows, products] = await Promise.all([
+      store.getAllInventoryItems(),
+      store.getAllProducts(),
+    ]);
+
+    const productMap = new Map<string, Product>();
+    for (const p of products) {
+      productMap.set(p.id, p);
+    }
+
+    const refDate = options?.referenceDate ?? todayIsoDate();
+    let items: InventoryItemWithProduct[] = [];
+    for (const row of inventoryRows) {
+      const product = productMap.get(row.productId);
+      if (!product) continue;
+      items.push(attachProductAndFreshness(row, product, refDate));
+    }
+
+    if (options?.location && options.location !== "all") {
+      if (options.location === "expiring") {
+        items = items.filter(
+          (i) =>
+            i.freshnessStatus === "expired" ||
+            i.freshnessStatus === "urgent" ||
+            i.freshnessStatus === "soon"
+        );
+      } else {
+        items = items.filter((i) => i.location === options.location);
+      }
+    }
+
+    if (options?.query && options.query.trim()) {
+      const tokens = normalizeName(options.query).split(" ").filter(Boolean);
+      items = items.filter((item) => {
+        const haystack = [
+          item.product.name,
+          item.product.category,
+          item.location,
+          item.notes ?? "",
+          item.product.notes ?? "",
+          ...item.product.aliases,
+        ]
+          .join(" ")
+          .toLowerCase();
+        return tokens.every((token) => haystack.includes(token));
+      });
+    }
+
+    items.sort((a, b) => {
+      const aDays = a.daysUntilExpiration ?? Number.POSITIVE_INFINITY;
+      const bDays = b.daysUntilExpiration ?? Number.POSITIVE_INFINITY;
+      if (aDays !== bDays) return aDays - bDays;
+      return a.product.name.localeCompare(b.product.name);
+    });
+
+    return items;
+  }
+
+  async function getInventoryItem(
+    id: string,
+    referenceDate: string = todayIsoDate()
+  ): Promise<InventoryItemWithProduct | null> {
+    const item = await store.getInventoryItemById(id);
+    if (!item) return null;
+    const product = await store.getProductById(item.productId);
+    if (!product) return null;
+    return attachProductAndFreshness(item, product, referenceDate);
+  }
+
+  async function addInventoryItem(
+    input: AddInventoryInput
+  ): Promise<InventoryItemWithProduct> {
+    const trimmedName = input.name.trim();
+    if (!trimmedName) {
+      throw new Error("Item name is required");
+    }
+
+    const now = new Date().toISOString();
+    const addedAt = input.addedAt ?? todayIsoDate();
+
+    let product: Product | null = input.productId
+      ? await getProductById(input.productId)
+      : await findProductByNameOrAlias(trimmedName);
+
+    const inferred = inferShelfLifeFromName(trimmedName, input.category ?? "other");
+
+    if (!product) {
+      const rules: ShelfLifeRules = {
+        category: input.category ?? inferred.category,
+        defaultLocation: input.location ?? inferred.defaultLocation,
+        defaultUnit: input.unit?.trim() || inferred.defaultUnit,
+        pantryDays: input.pantryDays !== undefined ? input.pantryDays : inferred.pantryDays,
+        fridgeDays: input.fridgeDays !== undefined ? input.fridgeDays : inferred.fridgeDays,
+        freezerDays: input.freezerDays !== undefined ? input.freezerDays : inferred.freezerDays,
+        openedPantryDays:
+          input.openedPantryDays !== undefined
+            ? input.openedPantryDays
+            : inferred.openedPantryDays,
+        openedFridgeDays:
+          input.openedFridgeDays !== undefined
+            ? input.openedFridgeDays
+            : inferred.openedFridgeDays,
+        refrigerateAfterOpening:
+          input.refrigerateAfterOpening !== undefined
+            ? input.refrigerateAfterOpening
+            : inferred.refrigerateAfterOpening,
+      };
+
+      const newProduct: Product = {
+        id: crypto.randomUUID(),
+        name: trimmedName,
+        normalizedName: normalizeName(trimmedName),
+        ...rules,
+        aliases: input.aliases ?? [],
+        notes: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await store.insertProduct(newProduct);
+      product = newProduct;
+    } else {
+      const hasRuleOverrides =
+        input.pantryDays !== undefined ||
+        input.fridgeDays !== undefined ||
+        input.freezerDays !== undefined ||
+        input.openedPantryDays !== undefined ||
+        input.openedFridgeDays !== undefined ||
+        input.refrigerateAfterOpening !== undefined ||
+        input.category !== undefined;
+
+      if (hasRuleOverrides) {
+        product =
+          (await updateProduct(product.id, {
+            category: input.category,
+            pantryDays: input.pantryDays,
+            fridgeDays: input.fridgeDays,
+            freezerDays: input.freezerDays,
+            openedPantryDays: input.openedPantryDays,
+            openedFridgeDays: input.openedFridgeDays,
+            refrigerateAfterOpening: input.refrigerateAfterOpening,
+          })) ?? product;
+      }
+    }
+
+    const location: StorageLocation = input.location ?? product.defaultLocation;
+    const isOpened = Boolean(input.isOpened);
+    const openedAt = isOpened ? input.openedAt ?? addedAt : null;
+    const printedExpirationDate = input.printedExpirationDate?.trim() || null;
+
+    let effectiveExpirationDate: string | null;
+    let expirationSource: ExpirationSource;
+
+    if (input.effectiveExpirationDate?.trim()) {
+      effectiveExpirationDate = input.effectiveExpirationDate.trim();
+      expirationSource = "manual";
+    } else {
+      const computed = computeInitialExpiration({
+        rules: product,
+        location,
+        isOpened,
+        addedAt,
+        openedAt,
+        printedExpirationDate,
+      });
+      effectiveExpirationDate = computed.effectiveExpirationDate;
+      expirationSource = computed.expirationSource;
+    }
+
+    const quantity =
+      typeof input.quantity === "number" && Number.isFinite(input.quantity) && input.quantity > 0
+        ? input.quantity
+        : 1;
+    const unit = input.unit?.trim() || product.defaultUnit;
+
+    const newItem: InventoryItem = {
       id: crypto.randomUUID(),
-      name: trimmedName,
-      normalizedName: normalizeName(trimmedName),
-      ...rules,
-      aliases: input.aliases ?? [],
-      notes: null,
+      productId: product.id,
+      quantity,
+      unit,
+      location,
+      isOpened,
+      openedAt,
+      addedAt,
+      printedExpirationDate,
+      effectiveExpirationDate,
+      expirationSource,
+      notes: input.notes?.trim() || null,
       createdAt: now,
       updatedAt: now,
     };
 
-    await store.insertProduct(newProduct);
-    product = newProduct;
-  } else {
-    const hasRuleOverrides =
-      input.pantryDays !== undefined ||
-      input.fridgeDays !== undefined ||
-      input.freezerDays !== undefined ||
-      input.openedPantryDays !== undefined ||
-      input.openedFridgeDays !== undefined ||
-      input.refrigerateAfterOpening !== undefined ||
-      input.category !== undefined;
-
-    if (hasRuleOverrides) {
-      product =
-        (await updateProduct(product.id, {
-          category: input.category,
-          pantryDays: input.pantryDays,
-          fridgeDays: input.fridgeDays,
-          freezerDays: input.freezerDays,
-          openedPantryDays: input.openedPantryDays,
-          openedFridgeDays: input.openedFridgeDays,
-          refrigerateAfterOpening: input.refrigerateAfterOpening,
-        })) ?? product;
-    }
+    await store.insertInventoryItem(newItem);
+    return attachProductAndFreshness(newItem, product);
   }
 
-  // 2. Create Inventory Item
-  const location: StorageLocation = input.location ?? product.defaultLocation;
-  const isOpened = Boolean(input.isOpened);
-  const openedAt = isOpened ? input.openedAt ?? addedAt : null;
-  const printedExpirationDate = input.printedExpirationDate?.trim() || null;
+  async function markItemOpened(
+    id: string,
+    options?: { openedAt?: string; keepInCurrentLocation?: boolean }
+  ): Promise<{
+    item: InventoryItemWithProduct;
+    movedToFridge: boolean;
+  } | null> {
+    const existing = await getInventoryItem(id);
+    if (!existing) return null;
 
-  let effectiveExpirationDate: string | null;
-  let expirationSource: ExpirationSource;
-
-  if (input.effectiveExpirationDate?.trim()) {
-    effectiveExpirationDate = input.effectiveExpirationDate.trim();
-    expirationSource = "manual";
-  } else {
-    const computed = computeInitialExpiration({
-      rules: product,
-      location,
-      isOpened,
-      addedAt,
-      openedAt,
-      printedExpirationDate,
-    });
-    effectiveExpirationDate = computed.effectiveExpirationDate;
-    expirationSource = computed.expirationSource;
-  }
-
-  const quantity =
-    typeof input.quantity === "number" && Number.isFinite(input.quantity) && input.quantity > 0
-      ? input.quantity
-      : 1;
-  const unit = input.unit?.trim() || product.defaultUnit;
-
-  const newItem: InventoryItem = {
-    id: crypto.randomUUID(),
-    productId: product.id,
-    quantity,
-    unit,
-    location,
-    isOpened,
-    openedAt,
-    addedAt,
-    printedExpirationDate,
-    effectiveExpirationDate,
-    expirationSource,
-    notes: input.notes?.trim() || null,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  await store.insertInventoryItem(newItem);
-  return attachProductAndFreshness(newItem, product);
-}
-
-export async function markItemOpened(
-  id: string,
-  options?: { openedAt?: string; keepInCurrentLocation?: boolean }
-): Promise<{
-  item: InventoryItemWithProduct;
-  movedToFridge: boolean;
-} | null> {
-  const existing = await getInventoryItem(id);
-  if (!existing) return null;
-
-  const transition = computeOpenedTransition({
-    rules: existing.product,
-    currentLocation: existing.location,
-    printedExpirationDate: existing.printedExpirationDate,
-    openedAt: options?.openedAt,
-  });
-
-  const finalLocation = options?.keepInCurrentLocation
-    ? existing.location
-    : transition.newLocation;
-  const movedToFridge = !options?.keepInCurrentLocation && transition.movedToFridge;
-
-  const updatedItem: InventoryItem = {
-    id: existing.id,
-    productId: existing.productId,
-    quantity: existing.quantity,
-    unit: existing.unit,
-    location: finalLocation,
-    isOpened: true,
-    openedAt: transition.openedAt,
-    addedAt: existing.addedAt,
-    printedExpirationDate: existing.printedExpirationDate,
-    effectiveExpirationDate: transition.effectiveExpirationDate,
-    expirationSource: transition.expirationSource,
-    notes: existing.notes,
-    createdAt: existing.createdAt,
-    updatedAt: new Date().toISOString(),
-  };
-
-  await getStore().updateInventoryItemRow(updatedItem);
-  return {
-    item: attachProductAndFreshness(updatedItem, existing.product),
-    movedToFridge,
-  };
-}
-
-export async function moveItemLocation(
-  id: string,
-  toLocation: StorageLocation,
-  transitionDate?: string
-): Promise<InventoryItemWithProduct | null> {
-  const existing = await getInventoryItem(id);
-  if (!existing) return null;
-
-  const transition = computeLocationTransition({
-    rules: existing.product,
-    fromLocation: existing.location,
-    toLocation,
-    isOpened: existing.isOpened,
-    printedExpirationDate: existing.printedExpirationDate,
-    currentEffectiveDate: existing.effectiveExpirationDate,
-    transitionDate,
-  });
-
-  const updatedItem: InventoryItem = {
-    id: existing.id,
-    productId: existing.productId,
-    quantity: existing.quantity,
-    unit: existing.unit,
-    location: toLocation,
-    isOpened: existing.isOpened,
-    openedAt: existing.openedAt,
-    addedAt: existing.addedAt,
-    printedExpirationDate: existing.printedExpirationDate,
-    effectiveExpirationDate: transition.effectiveExpirationDate,
-    expirationSource: transition.expirationSource,
-    notes: existing.notes,
-    createdAt: existing.createdAt,
-    updatedAt: new Date().toISOString(),
-  };
-
-  await getStore().updateInventoryItemRow(updatedItem);
-  return attachProductAndFreshness(updatedItem, existing.product);
-}
-
-export async function updateInventoryItem(
-  id: string,
-  updates: Partial<{
-    quantity: number;
-    unit: string;
-    location: StorageLocation;
-    isOpened: boolean;
-    openedAt: string | null;
-    printedExpirationDate: string | null;
-    effectiveExpirationDate: string | null;
-    expirationSource: ExpirationSource;
-    notes: string | null;
-  }>
-): Promise<InventoryItemWithProduct | null> {
-  const existing = await getInventoryItem(id);
-  if (!existing) return null;
-
-  const quantity =
-    updates.quantity !== undefined ? Math.max(0, updates.quantity) : existing.quantity;
-  const unit = updates.unit !== undefined ? updates.unit.trim() || existing.unit : existing.unit;
-  const location = updates.location ?? existing.location;
-  const isOpened = updates.isOpened !== undefined ? updates.isOpened : existing.isOpened;
-  const openedAt =
-    updates.openedAt !== undefined
-      ? updates.openedAt
-      : isOpened
-      ? existing.openedAt ?? todayIsoDate()
-      : null;
-  const printedExpirationDate =
-    updates.printedExpirationDate !== undefined
-      ? updates.printedExpirationDate?.trim() || null
-      : existing.printedExpirationDate;
-
-  let effectiveExpirationDate = existing.effectiveExpirationDate;
-  let expirationSource = existing.expirationSource;
-
-  if (updates.effectiveExpirationDate !== undefined) {
-    effectiveExpirationDate = updates.effectiveExpirationDate?.trim() || null;
-    expirationSource = updates.expirationSource ?? "manual";
-  } else if (updates.printedExpirationDate !== undefined && !isOpened && location !== "freezer") {
-    const recomputed = computeInitialExpiration({
+    const transition = computeOpenedTransition({
       rules: existing.product,
+      currentLocation: existing.location,
+      printedExpirationDate: existing.printedExpirationDate,
+      openedAt: options?.openedAt,
+    });
+
+    const finalLocation = options?.keepInCurrentLocation
+      ? existing.location
+      : transition.newLocation;
+    const movedToFridge = !options?.keepInCurrentLocation && transition.movedToFridge;
+
+    const updatedItem: InventoryItem = {
+      id: existing.id,
+      productId: existing.productId,
+      quantity: existing.quantity,
+      unit: existing.unit,
+      location: finalLocation,
+      isOpened: true,
+      openedAt: transition.openedAt,
+      addedAt: existing.addedAt,
+      printedExpirationDate: existing.printedExpirationDate,
+      effectiveExpirationDate: transition.effectiveExpirationDate,
+      expirationSource: transition.expirationSource,
+      notes: existing.notes,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await store.updateInventoryItemRow(updatedItem);
+    return {
+      item: attachProductAndFreshness(updatedItem, existing.product),
+      movedToFridge,
+    };
+  }
+
+  async function moveItemLocation(
+    id: string,
+    toLocation: StorageLocation,
+    transitionDate?: string
+  ): Promise<InventoryItemWithProduct | null> {
+    const existing = await getInventoryItem(id);
+    if (!existing) return null;
+
+    const transition = computeLocationTransition({
+      rules: existing.product,
+      fromLocation: existing.location,
+      toLocation,
+      isOpened: existing.isOpened,
+      printedExpirationDate: existing.printedExpirationDate,
+      currentEffectiveDate: existing.effectiveExpirationDate,
+      transitionDate,
+    });
+
+    const updatedItem: InventoryItem = {
+      id: existing.id,
+      productId: existing.productId,
+      quantity: existing.quantity,
+      unit: existing.unit,
+      location: toLocation,
+      isOpened: existing.isOpened,
+      openedAt: existing.openedAt,
+      addedAt: existing.addedAt,
+      printedExpirationDate: existing.printedExpirationDate,
+      effectiveExpirationDate: transition.effectiveExpirationDate,
+      expirationSource: transition.expirationSource,
+      notes: existing.notes,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await store.updateInventoryItemRow(updatedItem);
+    return attachProductAndFreshness(updatedItem, existing.product);
+  }
+
+  async function updateInventoryItem(
+    id: string,
+    updates: Partial<{
+      quantity: number;
+      unit: string;
+      location: StorageLocation;
+      isOpened: boolean;
+      openedAt: string | null;
+      printedExpirationDate: string | null;
+      effectiveExpirationDate: string | null;
+      expirationSource: ExpirationSource;
+      notes: string | null;
+    }>
+  ): Promise<InventoryItemWithProduct | null> {
+    const existing = await getInventoryItem(id);
+    if (!existing) return null;
+
+    const quantity =
+      updates.quantity !== undefined ? Math.max(0, updates.quantity) : existing.quantity;
+    const unit = updates.unit !== undefined ? updates.unit.trim() || existing.unit : existing.unit;
+    const location = updates.location ?? existing.location;
+    const isOpened = updates.isOpened !== undefined ? updates.isOpened : existing.isOpened;
+    const openedAt =
+      updates.openedAt !== undefined
+        ? updates.openedAt
+        : isOpened
+        ? existing.openedAt ?? todayIsoDate()
+        : null;
+    const printedExpirationDate =
+      updates.printedExpirationDate !== undefined
+        ? updates.printedExpirationDate?.trim() || null
+        : existing.printedExpirationDate;
+
+    let effectiveExpirationDate = existing.effectiveExpirationDate;
+    let expirationSource = existing.expirationSource;
+
+    if (updates.effectiveExpirationDate !== undefined) {
+      effectiveExpirationDate = updates.effectiveExpirationDate?.trim() || null;
+      expirationSource = updates.expirationSource ?? "manual";
+    } else if (updates.printedExpirationDate !== undefined && !isOpened && location !== "freezer") {
+      const recomputed = computeInitialExpiration({
+        rules: existing.product,
+        location,
+        isOpened,
+        addedAt: existing.addedAt,
+        openedAt,
+        printedExpirationDate,
+      });
+      effectiveExpirationDate = recomputed.effectiveExpirationDate;
+      expirationSource = recomputed.expirationSource;
+    }
+
+    const notes = updates.notes !== undefined ? updates.notes?.trim() || null : existing.notes;
+    const updatedItem: InventoryItem = {
+      id: existing.id,
+      productId: existing.productId,
+      quantity,
+      unit,
       location,
       isOpened,
-      addedAt: existing.addedAt,
       openedAt,
+      addedAt: existing.addedAt,
       printedExpirationDate,
+      effectiveExpirationDate,
+      expirationSource,
+      notes,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await store.updateInventoryItemRow(updatedItem);
+    return attachProductAndFreshness(updatedItem, existing.product);
+  }
+
+  async function deleteInventoryItem(id: string): Promise<boolean> {
+    return store.deleteInventoryItemById(id);
+  }
+
+  async function listReceiptScans(limit = 10): Promise<ReceiptScanRecord[]> {
+    return store.getRecentReceiptScans(limit);
+  }
+
+  async function addAliasToProduct(
+    productId: string,
+    rawAlias: string
+  ): Promise<Product | null> {
+    const trimmed = rawAlias.trim();
+    if (!trimmed) return getProductById(productId);
+    const product = await getProductById(productId);
+    if (!product) return null;
+
+    const normAlias = normalizeName(trimmed);
+    if (normAlias === product.normalizedName) {
+      return product;
+    }
+    if (product.aliases.some((a) => normalizeName(a) === normAlias)) {
+      return product;
+    }
+
+    return updateProduct(productId, {
+      aliases: [...product.aliases, trimmed],
     });
-    effectiveExpirationDate = recomputed.effectiveExpirationDate;
-    expirationSource = recomputed.expirationSource;
   }
 
-  const notes = updates.notes !== undefined ? updates.notes?.trim() || null : existing.notes;
-  const updatedItem: InventoryItem = {
-    id: existing.id,
-    productId: existing.productId,
-    quantity,
-    unit,
-    location,
-    isOpened,
-    openedAt,
-    addedAt: existing.addedAt,
-    printedExpirationDate,
-    effectiveExpirationDate,
-    expirationSource,
-    notes,
-    createdAt: existing.createdAt,
-    updatedAt: new Date().toISOString(),
-  };
-
-  await getStore().updateInventoryItemRow(updatedItem);
-  return attachProductAndFreshness(updatedItem, existing.product);
-}
-
-export async function deleteInventoryItem(id: string): Promise<boolean> {
-  return getStore().deleteInventoryItemById(id);
-}
-
-export async function listReceiptScans(limit = 10): Promise<ReceiptScanRecord[]> {
-  return getStore().getRecentReceiptScans(limit);
-}
-
-export async function addAliasToProduct(
-  productId: string,
-  rawAlias: string
-): Promise<Product | null> {
-  const trimmed = rawAlias.trim();
-  if (!trimmed) return getProductById(productId);
-  const product = await getProductById(productId);
-  if (!product) return null;
-
-  const normAlias = normalizeName(trimmed);
-  if (normAlias === product.normalizedName) {
-    return product;
-  }
-  if (product.aliases.some((a) => normalizeName(a) === normAlias)) {
-    return product;
-  }
-
-  return updateProduct(productId, {
-    aliases: [...product.aliases, trimmed],
-  });
-}
-
-export async function addReceiptItemsBatch(params: {
-  storeName?: string | null;
-  purchasedAt?: string | null;
-  items: CommitReceiptItemInput[];
-}): Promise<{ items: InventoryItemWithProduct[]; scan: ReceiptScanRecord }> {
-  if (!Array.isArray(params.items) || params.items.length === 0) {
-    throw new Error("Select at least one item to add.");
-  }
-
-  const purchasedAt = params.purchasedAt?.trim() || todayIsoDate();
-  const createdItems: InventoryItemWithProduct[] = [];
-
-  for (const entry of params.items) {
-    const cleanName = entry.name?.trim();
-    if (!cleanName) continue;
-
-    const rawLine = entry.rawLine?.trim() || "";
-    const aliases =
-      rawLine && normalizeName(rawLine) !== normalizeName(cleanName) ? [rawLine] : [];
-
-    const created = await addInventoryItem({
-      name: cleanName,
-      productId: entry.matchedProductId ?? undefined,
-      quantity: entry.quantity,
-      unit: entry.unit,
-      location: entry.location,
-      category: entry.category,
-      addedAt: purchasedAt,
-      printedExpirationDate: entry.printedExpirationDate ?? null,
-      notes: entry.notes ?? null,
-      pantryDays: entry.pantryDays,
-      fridgeDays: entry.fridgeDays,
-      freezerDays: entry.freezerDays,
-      openedPantryDays: entry.openedPantryDays,
-      openedFridgeDays: entry.openedFridgeDays,
-      refrigerateAfterOpening: entry.refrigerateAfterOpening,
-      aliases,
-    });
-
-    if (rawLine) {
-      await addAliasToProduct(created.productId, rawLine);
+  async function addReceiptItemsBatch(params: {
+    storeName?: string | null;
+    purchasedAt?: string | null;
+    items: CommitReceiptItemInput[];
+  }): Promise<{ items: InventoryItemWithProduct[]; scan: ReceiptScanRecord }> {
+    if (!Array.isArray(params.items) || params.items.length === 0) {
+      throw new Error("Select at least one item to add.");
     }
 
-    const refreshed = await getInventoryItem(created.id);
-    if (refreshed) {
-      createdItems.push(refreshed);
-    }
-  }
+    const purchasedAt = params.purchasedAt?.trim() || todayIsoDate();
+    const createdItems: InventoryItemWithProduct[] = [];
 
-  const scan: ReceiptScanRecord = {
-    id: crypto.randomUUID(),
-    storeName: params.storeName?.trim() || null,
-    purchasedAt,
-    itemCount: createdItems.length,
-    createdAt: new Date().toISOString(),
-  };
+    for (const entry of params.items) {
+      const cleanName = entry.name?.trim();
+      if (!cleanName) continue;
 
-  await getStore().insertReceiptScan({
-    ...scan,
-    rawExtraction: params.items,
-  });
+      const rawLine = entry.rawLine?.trim() || "";
+      const aliases =
+        rawLine && normalizeName(rawLine) !== normalizeName(cleanName) ? [rawLine] : [];
 
-  return { items: createdItems, scan };
-}
+      const created = await addInventoryItem({
+        name: cleanName,
+        productId: entry.matchedProductId ?? undefined,
+        quantity: entry.quantity,
+        unit: entry.unit,
+        location: entry.location,
+        category: entry.category,
+        addedAt: purchasedAt,
+        printedExpirationDate: entry.printedExpirationDate ?? null,
+        notes: entry.notes ?? null,
+        pantryDays: entry.pantryDays,
+        fridgeDays: entry.fridgeDays,
+        freezerDays: entry.freezerDays,
+        openedPantryDays: entry.openedPantryDays,
+        openedFridgeDays: entry.openedFridgeDays,
+        refrigerateAfterOpening: entry.refrigerateAfterOpening,
+        aliases,
+      });
 
-export async function exportAllData() {
-  const [products, inventory, receiptScans] = await Promise.all([
-    listProducts(),
-    listInventory(),
-    listReceiptScans(50),
-  ]);
-
-  return {
-    exportedAt: new Date().toISOString(),
-    version: 1,
-    storageMode: getStorageMode(),
-    products,
-    inventory,
-    receiptScans,
-  };
-}
-
-/**
- * Imports a JSON backup exported from `/api/export` (e.g. moving local SQLite
- * pantry data into a newly hosted Supabase database).
- */
-export async function importExportedData(payload: {
-  products?: Partial<Product>[];
-  inventory?: Array<
-    Partial<InventoryItem> & {
-      product?: Partial<Product>;
-    }
-  >;
-}): Promise<{ productsImported: number; itemsImported: number }> {
-  const productIdMap = new Map<string, string>();
-  let productsImported = 0;
-  let itemsImported = 0;
-  const store = getStore();
-  const now = new Date().toISOString();
-
-  if (Array.isArray(payload.products)) {
-    for (const p of payload.products) {
-      const name = p.name?.trim();
-      if (!name) continue;
-      const existing = await findProductByNameOrAlias(name);
-      if (existing) {
-        if (p.id) productIdMap.set(p.id, existing.id);
-        // Merge any new aliases
-        if (Array.isArray(p.aliases)) {
-          for (const alias of p.aliases) {
-            if (typeof alias === "string") {
-              await addAliasToProduct(existing.id, alias);
-            }
-          }
-        }
-        continue;
+      if (rawLine) {
+        await addAliasToProduct(created.productId, rawLine);
       }
 
-      const inferred = inferShelfLifeFromName(name, p.category ?? "other");
-      const newProduct: Product = {
-        id: crypto.randomUUID(),
-        name,
-        normalizedName: normalizeName(name),
-        category: p.category ?? inferred.category,
-        defaultLocation: p.defaultLocation ?? inferred.defaultLocation,
-        defaultUnit: p.defaultUnit ?? inferred.defaultUnit,
-        pantryDays: p.pantryDays !== undefined ? p.pantryDays : inferred.pantryDays,
-        fridgeDays: p.fridgeDays !== undefined ? p.fridgeDays : inferred.fridgeDays,
-        freezerDays: p.freezerDays !== undefined ? p.freezerDays : inferred.freezerDays,
-        openedPantryDays:
-          p.openedPantryDays !== undefined ? p.openedPantryDays : inferred.openedPantryDays,
-        openedFridgeDays:
-          p.openedFridgeDays !== undefined ? p.openedFridgeDays : inferred.openedFridgeDays,
-        refrigerateAfterOpening:
-          p.refrigerateAfterOpening !== undefined
-            ? p.refrigerateAfterOpening
-            : inferred.refrigerateAfterOpening,
-        aliases: Array.isArray(p.aliases) ? p.aliases : [],
-        notes: p.notes ?? null,
-        createdAt: p.createdAt ?? now,
-        updatedAt: now,
-      };
-      await store.insertProduct(newProduct);
-      if (p.id) productIdMap.set(p.id, newProduct.id);
-      productsImported++;
+      const refreshed = await getInventoryItem(created.id);
+      if (refreshed) {
+        createdItems.push(refreshed);
+      }
     }
+
+    const scan: ReceiptScanRecord = {
+      id: crypto.randomUUID(),
+      storeName: params.storeName?.trim() || null,
+      purchasedAt,
+      itemCount: createdItems.length,
+      createdAt: new Date().toISOString(),
+    };
+
+    await store.insertReceiptScan({
+      ...scan,
+      rawExtraction: params.items,
+    });
+
+    return { items: createdItems, scan };
   }
 
-  if (Array.isArray(payload.inventory)) {
-    for (const item of payload.inventory) {
-      const mappedProductId = item.productId ? productIdMap.get(item.productId) : undefined;
-      const productName = item.product?.name?.trim();
+  async function exportAllData() {
+    const [products, inventory, receiptScans] = await Promise.all([
+      listProducts(),
+      listInventory(),
+      listReceiptScans(50),
+    ]);
 
-      if (mappedProductId) {
-        const product = await getProductById(mappedProductId);
-        if (product) {
+    return {
+      exportedAt: new Date().toISOString(),
+      version: 1,
+      storageMode: store.mode,
+      products,
+      inventory,
+      receiptScans,
+    };
+  }
+
+  async function importExportedData(payload: {
+    products?: Partial<Product>[];
+    inventory?: Array<
+      Partial<InventoryItem> & {
+        product?: Partial<Product>;
+      }
+    >;
+  }): Promise<{ productsImported: number; itemsImported: number }> {
+    const productIdMap = new Map<string, string>();
+    let productsImported = 0;
+    let itemsImported = 0;
+    const now = new Date().toISOString();
+
+    if (Array.isArray(payload.products)) {
+      for (const p of payload.products) {
+        const name = p.name?.trim();
+        if (!name) continue;
+        const existing = await findProductByNameOrAlias(name);
+        if (existing) {
+          if (p.id) productIdMap.set(p.id, existing.id);
+          if (Array.isArray(p.aliases)) {
+            for (const alias of p.aliases) {
+              if (typeof alias === "string") {
+                await addAliasToProduct(existing.id, alias);
+              }
+            }
+          }
+          continue;
+        }
+
+        const inferred = inferShelfLifeFromName(name, p.category ?? "other");
+        const newProduct: Product = {
+          id: crypto.randomUUID(),
+          name,
+          normalizedName: normalizeName(name),
+          category: p.category ?? inferred.category,
+          defaultLocation: p.defaultLocation ?? inferred.defaultLocation,
+          defaultUnit: p.defaultUnit ?? inferred.defaultUnit,
+          pantryDays: p.pantryDays !== undefined ? p.pantryDays : inferred.pantryDays,
+          fridgeDays: p.fridgeDays !== undefined ? p.fridgeDays : inferred.fridgeDays,
+          freezerDays: p.freezerDays !== undefined ? p.freezerDays : inferred.freezerDays,
+          openedPantryDays:
+            p.openedPantryDays !== undefined ? p.openedPantryDays : inferred.openedPantryDays,
+          openedFridgeDays:
+            p.openedFridgeDays !== undefined ? p.openedFridgeDays : inferred.openedFridgeDays,
+          refrigerateAfterOpening:
+            p.refrigerateAfterOpening !== undefined
+              ? p.refrigerateAfterOpening
+              : inferred.refrigerateAfterOpening,
+          aliases: Array.isArray(p.aliases) ? p.aliases : [],
+          notes: p.notes ?? null,
+          createdAt: p.createdAt ?? now,
+          updatedAt: now,
+        };
+        await store.insertProduct(newProduct);
+        if (p.id) productIdMap.set(p.id, newProduct.id);
+        productsImported++;
+      }
+    }
+
+    if (Array.isArray(payload.inventory)) {
+      for (const item of payload.inventory) {
+        const mappedProductId = item.productId ? productIdMap.get(item.productId) : undefined;
+        const productName = item.product?.name?.trim();
+
+        if (mappedProductId) {
+          const product = await getProductById(mappedProductId);
+          if (product) {
+            await addInventoryItem({
+              name: product.name,
+              productId: product.id,
+              quantity: item.quantity ?? 1,
+              unit: item.unit ?? product.defaultUnit,
+              location: item.location ?? product.defaultLocation,
+              isOpened: item.isOpened ?? false,
+              openedAt: item.openedAt ?? null,
+              addedAt: item.addedAt ?? todayIsoDate(),
+              printedExpirationDate: item.printedExpirationDate ?? null,
+              effectiveExpirationDate: item.effectiveExpirationDate ?? null,
+              notes: item.notes ?? null,
+            });
+            itemsImported++;
+            continue;
+          }
+        }
+
+        if (productName) {
           await addInventoryItem({
-            name: product.name,
-            productId: product.id,
+            name: productName,
             quantity: item.quantity ?? 1,
-            unit: item.unit ?? product.defaultUnit,
-            location: item.location ?? product.defaultLocation,
+            unit: item.unit,
+            location: item.location,
             isOpened: item.isOpened ?? false,
             openedAt: item.openedAt ?? null,
             addedAt: item.addedAt ?? todayIsoDate(),
@@ -737,113 +731,141 @@ export async function importExportedData(payload: {
             notes: item.notes ?? null,
           });
           itemsImported++;
-          continue;
         }
       }
-
-      if (productName) {
-        await addInventoryItem({
-          name: productName,
-          quantity: item.quantity ?? 1,
-          unit: item.unit,
-          location: item.location,
-          isOpened: item.isOpened ?? false,
-          openedAt: item.openedAt ?? null,
-          addedAt: item.addedAt ?? todayIsoDate(),
-          printedExpirationDate: item.printedExpirationDate ?? null,
-          effectiveExpirationDate: item.effectiveExpirationDate ?? null,
-          notes: item.notes ?? null,
-        });
-        itemsImported++;
-      }
     }
+
+    return { productsImported, itemsImported };
   }
 
-  return { productsImported, itemsImported };
-}
+  async function seedSamplePantry(): Promise<InventoryItemWithProduct[]> {
+    const today = todayIsoDate();
+    const samples: AddInventoryInput[] = [
+      {
+        name: "Oat Milk",
+        quantity: 1,
+        unit: "carton",
+        location: "fridge",
+        isOpened: true,
+        openedAt: addDays(today, -5),
+        aliases: ["TJ ORG OAT BEV", "Oatly"],
+      },
+      {
+        name: "Baby Spinach",
+        quantity: 1,
+        unit: "bag",
+        location: "fridge",
+        isOpened: true,
+        openedAt: addDays(today, -2),
+      },
+      {
+        name: "Chicken Breast",
+        quantity: 2,
+        unit: "pack",
+        location: "freezer",
+        notes: "Portioned for weeknight dinners",
+      },
+      {
+        name: "Pasta Sauce",
+        quantity: 2,
+        unit: "jar",
+        location: "pantry",
+        printedExpirationDate: addDays(today, 240),
+        aliases: ["RAOS MARINARA 24OZ"],
+      },
+      {
+        name: "Greek Yogurt",
+        quantity: 1,
+        unit: "tub",
+        location: "fridge",
+        printedExpirationDate: addDays(today, 9),
+      },
+      {
+        name: "Eggs",
+        quantity: 1,
+        unit: "dozen",
+        location: "fridge",
+        printedExpirationDate: addDays(today, 18),
+      },
+      {
+        name: "Sourdough Bread",
+        quantity: 1,
+        unit: "loaf",
+        location: "pantry",
+        isOpened: true,
+        openedAt: addDays(today, -2),
+      },
+      {
+        name: "Chicken Broth",
+        quantity: 2,
+        unit: "carton",
+        location: "pantry",
+        printedExpirationDate: addDays(today, 300),
+      },
+      {
+        name: "Frozen Dumplings",
+        quantity: 1,
+        unit: "bag",
+        location: "freezer",
+      },
+      {
+        name: "Avocados",
+        quantity: 3,
+        unit: "count",
+        location: "pantry",
+        addedAt: addDays(today, -3),
+      },
+    ];
 
-export async function seedSamplePantry(): Promise<InventoryItemWithProduct[]> {
-  const today = todayIsoDate();
-  const samples: AddInventoryInput[] = [
-    {
-      name: "Oat Milk",
-      quantity: 1,
-      unit: "carton",
-      location: "fridge",
-      isOpened: true,
-      openedAt: addDays(today, -5),
-      aliases: ["TJ ORG OAT BEV", "Oatly"],
-    },
-    {
-      name: "Baby Spinach",
-      quantity: 1,
-      unit: "bag",
-      location: "fridge",
-      isOpened: true,
-      openedAt: addDays(today, -2),
-    },
-    {
-      name: "Chicken Breast",
-      quantity: 2,
-      unit: "pack",
-      location: "freezer",
-      notes: "Portioned for weeknight dinners",
-    },
-    {
-      name: "Pasta Sauce",
-      quantity: 2,
-      unit: "jar",
-      location: "pantry",
-      printedExpirationDate: addDays(today, 240),
-      aliases: ["RAOS MARINARA 24OZ"],
-    },
-    {
-      name: "Greek Yogurt",
-      quantity: 1,
-      unit: "tub",
-      location: "fridge",
-      printedExpirationDate: addDays(today, 9),
-    },
-    {
-      name: "Eggs",
-      quantity: 1,
-      unit: "dozen",
-      location: "fridge",
-      printedExpirationDate: addDays(today, 18),
-    },
-    {
-      name: "Sourdough Bread",
-      quantity: 1,
-      unit: "loaf",
-      location: "pantry",
-      isOpened: true,
-      openedAt: addDays(today, -2),
-    },
-    {
-      name: "Chicken Broth",
-      quantity: 2,
-      unit: "carton",
-      location: "pantry",
-      printedExpirationDate: addDays(today, 300),
-    },
-    {
-      name: "Frozen Dumplings",
-      quantity: 1,
-      unit: "bag",
-      location: "freezer",
-    },
-    {
-      name: "Avocados",
-      quantity: 3,
-      unit: "count",
-      location: "pantry",
-      addedAt: addDays(today, -3),
-    },
-  ];
-
-  const created: InventoryItemWithProduct[] = [];
-  for (const sample of samples) {
-    created.push(await addInventoryItem(sample));
+    const created: InventoryItemWithProduct[] = [];
+    for (const sample of samples) {
+      created.push(await addInventoryItem(sample));
+    }
+    return created;
   }
-  return created;
+
+  return {
+    listProducts,
+    getProductById,
+    findProductByNameOrAlias,
+    getSuggestionsForQuery,
+    updateProduct,
+    listInventory,
+    getInventoryItem,
+    addInventoryItem,
+    markItemOpened,
+    moveItemLocation,
+    updateInventoryItem,
+    deleteInventoryItem,
+    listReceiptScans,
+    addAliasToProduct,
+    addReceiptItemsBatch,
+    exportAllData,
+    importExportedData,
+    seedSamplePantry,
+  };
 }
+
+export type PantryRepository = ReturnType<typeof createPantryRepository>;
+
+// Default local SQLite repository exports for tests & scripts
+const localRepo = createPantryRepository(sqliteStore);
+
+export const listProducts = localRepo.listProducts;
+export const getProductById = localRepo.getProductById;
+export const findProductByNameOrAlias = localRepo.findProductByNameOrAlias;
+export const getSuggestionsForQuery = localRepo.getSuggestionsForQuery;
+export const updateProduct = localRepo.updateProduct;
+export const listInventory = localRepo.listInventory;
+export const getInventoryItem = localRepo.getInventoryItem;
+export const addInventoryItem = localRepo.addInventoryItem;
+export const markItemOpened = localRepo.markItemOpened;
+export const moveItemLocation = localRepo.moveItemLocation;
+export const updateInventoryItem = localRepo.updateInventoryItem;
+export const deleteInventoryItem = localRepo.deleteInventoryItem;
+export const listReceiptScans = localRepo.listReceiptScans;
+export const addAliasToProduct = localRepo.addAliasToProduct;
+export const addReceiptItemsBatch = localRepo.addReceiptItemsBatch;
+export const exportAllData = localRepo.exportAllData;
+export const importExportedData = localRepo.importExportedData;
+export const seedSamplePantry = localRepo.seedSamplePantry;

@@ -1,19 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  deleteInventoryItem,
-  getInventoryItem,
-  markItemOpened,
-  moveItemLocation,
-  updateInventoryItem,
-} from "@/lib/repository";
+import { resolvePantryContext } from "@/lib/pantry-context";
 import type { StorageLocation } from "@/lib/types";
 
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const ctx = await resolvePantryContext();
+  if (!ctx) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const { id } = await context.params;
-  const item = await getInventoryItem(id);
+  const item = await ctx.repo.getInventoryItem(id);
   if (!item) {
     return NextResponse.json({ error: "Item not found" }, { status: 404 });
   }
@@ -25,11 +23,16 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await context.params;
     const body = await request.json();
 
     if (body?.action === "open") {
-      const result = await markItemOpened(id, {
+      const result = await ctx.repo.markItemOpened(id, {
         openedAt: body.openedAt,
         keepInCurrentLocation: Boolean(body.keepInCurrentLocation),
       });
@@ -44,14 +47,14 @@ export async function PATCH(
       if (!["pantry", "fridge", "freezer"].includes(toLocation)) {
         return NextResponse.json({ error: "Invalid storage location" }, { status: 400 });
       }
-      const item = await moveItemLocation(id, toLocation);
+      const item = await ctx.repo.moveItemLocation(id, toLocation);
       if (!item) {
         return NextResponse.json({ error: "Item not found" }, { status: 404 });
       }
       return NextResponse.json({ item });
     }
 
-    const updated = await updateInventoryItem(id, body);
+    const updated = await ctx.repo.updateInventoryItem(id, body);
     if (!updated) {
       return NextResponse.json({ error: "Item not found" }, { status: 404 });
     }
@@ -69,8 +72,13 @@ export async function DELETE(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const ctx = await resolvePantryContext();
+  if (!ctx) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const { id } = await context.params;
-  const deleted = await deleteInventoryItem(id);
+  const deleted = await ctx.repo.deleteInventoryItem(id);
   if (!deleted) {
     return NextResponse.json({ error: "Item not found" }, { status: 404 });
   }

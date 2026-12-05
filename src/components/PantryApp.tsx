@@ -50,6 +50,7 @@ interface PantryAppProps {
   initialGeminiConfigured: boolean;
   storageMode: "supabase" | "sqlite";
   authEnabled: boolean;
+  userEmail: string | null;
 }
 
 export function PantryApp({
@@ -59,6 +60,7 @@ export function PantryApp({
   initialGeminiConfigured,
   storageMode,
   authEnabled,
+  userEmail,
 }: PantryAppProps) {
   const [items, setItems] = useState<InventoryItemWithProduct[]>(initialItems);
   const [products, setProducts] = useState<Product[]>(initialProducts);
@@ -407,6 +409,7 @@ export function PantryApp({
             geminiConfigured={geminiConfigured}
             storageMode={storageMode}
             authEnabled={authEnabled}
+            userEmail={userEmail}
             onQuickAddProduct={(productName) => openAddModal(productName)}
             onOpenReceiptScanner={() => setReceiptSheetOpen(true)}
             onImported={async ({ productsImported, itemsImported }) => {

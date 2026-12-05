@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { addInventoryItem, listInventory } from "@/lib/repository";
+import { resolvePantryContext } from "@/lib/pantry-context";
 import type { AddInventoryInput, StorageLocation } from "@/lib/types";
 
 export async function GET(request: NextRequest) {
   try {
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { searchParams } = new URL(request.url);
     const locationParam = searchParams.get("location") ?? "all";
     const query = searchParams.get("q") ?? "";
@@ -13,7 +18,7 @@ export async function GET(request: NextRequest) {
       ? (locationParam as StorageLocation | "all" | "expiring")
       : "all";
 
-    const allItems = await listInventory();
+    const allItems = await ctx.repo.listInventory();
     const counts = {
       all: allItems.length,
       fridge: allItems.filter((i) => i.location === "fridge").length,
@@ -30,7 +35,7 @@ export async function GET(request: NextRequest) {
     const items =
       location === "all" && !query.trim()
         ? allItems
-        : await listInventory({ location, query });
+        : await ctx.repo.listInventory({ location, query });
     return NextResponse.json({ items, counts });
   } catch (err) {
     console.error("GET /api/inventory error:", err);
@@ -40,11 +45,16 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = (await request.json()) as AddInventoryInput;
     if (!body?.name || !body.name.trim()) {
       return NextResponse.json({ error: "Item name is required" }, { status: 400 });
     }
-    const item = await addInventoryItem(body);
+    const item = await ctx.repo.addInventoryItem(body);
     return NextResponse.json({ item }, { status: 201 });
   } catch (err) {
     console.error("POST /api/inventory error:", err);

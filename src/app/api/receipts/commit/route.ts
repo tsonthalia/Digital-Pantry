@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { addReceiptItemsBatch } from "@/lib/repository";
+import { resolvePantryContext } from "@/lib/pantry-context";
 import type { CommitReceiptItemInput } from "@/lib/types";
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = (await request.json()) as {
       storeName?: string | null;
       purchasedAt?: string | null;
@@ -17,7 +22,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await addReceiptItemsBatch({
+    const result = await ctx.repo.addReceiptItemsBatch({
       storeName: body.storeName,
       purchasedAt: body.purchasedAt,
       items: body.items,

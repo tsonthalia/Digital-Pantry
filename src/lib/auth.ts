@@ -7,6 +7,20 @@ export function isAuthEnabled(): boolean {
   return Boolean(process.env.PANTRY_ACCESS_PASSWORD?.trim());
 }
 
+export function isInviteOnly(): boolean {
+  return Boolean(process.env.PANTRY_INVITE_CODE?.trim());
+}
+
+export async function verifyInviteCode(candidate: string): Promise<boolean> {
+  const configured = process.env.PANTRY_INVITE_CODE?.trim();
+  if (!configured) return true;
+  const [candHash, expectedHash] = await Promise.all([
+    sha256Hex(candidate.trim().toLowerCase()),
+    sha256Hex(configured.toLowerCase()),
+  ]);
+  return constantTimeEqual(candHash, expectedHash);
+}
+
 function getSigningSecret(): string {
   const explicit = process.env.PANTRY_AUTH_SECRET?.trim();
   if (explicit) return explicit;

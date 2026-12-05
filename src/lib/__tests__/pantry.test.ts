@@ -22,8 +22,13 @@ import {
   updateProduct,
 } from "../repository.ts";
 import { getDemoReceiptResult, normalizeParsedReceipt } from "../receipt-parser.ts";
-import { createSessionToken, verifyPassword, verifySessionToken } from "../auth.ts";
-import { normalizeSupabaseUrl } from "../storage/supabase-store.ts";
+import {
+  createSessionToken,
+  verifyInviteCode,
+  verifyPassword,
+  verifySessionToken,
+} from "../auth.ts";
+import { normalizeSupabaseUrl } from "../supabase/config.ts";
 
 describe("shelf-life engine", () => {
   it("infers sensible rules for known grocery items", () => {
@@ -289,6 +294,24 @@ describe("single-user password lock", () => {
     // Expired token (91 days later) is rejected
     const ninetyOneDaysLater = now + 91 * 24 * 60 * 60 * 1000;
     assert.equal(await verifySessionToken(token, ninetyOneDaysLater), false);
+  });
+
+  it("verifies invite codes case-insensitively and rejects wrong codes", async () => {
+    const prevInvite = process.env.PANTRY_INVITE_CODE;
+    process.env.PANTRY_INVITE_CODE = "DGTL";
+    try {
+      assert.equal(await verifyInviteCode("DGTL"), true);
+      assert.equal(await verifyInviteCode("dgtl"), true);
+      assert.equal(await verifyInviteCode("  Dgtl  "), true);
+      assert.equal(await verifyInviteCode("WRONG"), false);
+      assert.equal(await verifyInviteCode(""), false);
+    } finally {
+      if (prevInvite === undefined) {
+        delete process.env.PANTRY_INVITE_CODE;
+      } else {
+        process.env.PANTRY_INVITE_CODE = prevInvite;
+      }
+    }
   });
 });
 

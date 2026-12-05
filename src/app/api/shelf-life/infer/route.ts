@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolvePantryContext } from "@/lib/pantry-context";
 import { inferShelfLifeWithGemini, isGeminiConfigured } from "@/lib/receipt-parser";
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = (await request.json()) as { name?: string };
     const name = body?.name?.trim();
     if (!name) {

@@ -1,9 +1,14 @@
 import { NextResponse } from "next/server";
-import { exportAllData } from "@/lib/repository";
+import { resolvePantryContext } from "@/lib/pantry-context";
 
 export async function GET() {
   try {
-    const payload = await exportAllData();
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const payload = await ctx.repo.exportAllData();
     return new NextResponse(JSON.stringify(payload, null, 2), {
       status: 200,
       headers: {

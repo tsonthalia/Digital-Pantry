@@ -1,17 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolvePantryContext } from "@/lib/pantry-context";
 import {
   getDemoReceiptResult,
   getGeminiModel,
   isGeminiConfigured,
   parseReceiptWithGemini,
 } from "@/lib/receipt-parser";
-import { listProducts, listReceiptScans } from "@/lib/repository";
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
 
 export async function GET() {
   try {
-    const recentScans = await listReceiptScans(10);
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const recentScans = await ctx.repo.listReceiptScans(10);
     return NextResponse.json({
       geminiConfigured: isGeminiConfigured(),
       model: getGeminiModel(),
@@ -25,8 +30,13 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const contentType = request.headers.get("content-type") ?? "";
-    const catalog = await listProducts();
+    const catalog = await ctx.repo.listProducts();
 
     if (contentType.includes("application/json")) {
       const body = (await request.json().catch(() => ({}))) as { demo?: boolean };

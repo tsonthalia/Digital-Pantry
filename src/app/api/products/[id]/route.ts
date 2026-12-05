@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { updateProduct } from "@/lib/repository";
+import { resolvePantryContext } from "@/lib/pantry-context";
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const ctx = await resolvePantryContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await context.params;
     const body = await request.json();
-    const product = await updateProduct(id, body);
+    const product = await ctx.repo.updateProduct(id, body);
     if (!product) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }

@@ -7,7 +7,7 @@ import {
   Cloud,
   Database,
   Download,
-  Lock,
+  LogOut,
   ReceiptText,
   Sparkles,
   Upload,
@@ -26,6 +26,7 @@ interface ProductCatalogViewProps {
   geminiConfigured: boolean;
   storageMode: "supabase" | "sqlite";
   authEnabled: boolean;
+  userEmail: string | null;
   onQuickAddProduct: (productName: string) => void;
   onOpenReceiptScanner: () => void;
   onImported: (result: { productsImported: number; itemsImported: number }) => Promise<void>;
@@ -37,6 +38,7 @@ export function ProductCatalogView({
   geminiConfigured,
   storageMode,
   authEnabled,
+  userEmail,
   onQuickAddProduct,
   onOpenReceiptScanner,
   onImported,
@@ -76,9 +78,9 @@ export function ProductCatalogView({
     }
   }
 
-  async function handleLock() {
+  async function handleSignOut() {
     await fetch("/api/auth/logout", { method: "POST" });
-    window.location.href = "/unlock";
+    window.location.href = userEmail ? "/login" : "/unlock";
   }
 
   return (
@@ -120,28 +122,39 @@ export function ProductCatalogView({
         </button>
       </div>
 
-      {/* Storage, Backup & Lock Controls */}
+      {/* Account, Storage & Backup Controls */}
       <div className="rounded-2xl border border-stone-200/80 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-stone-800">
-            {storageMode === "supabase" ? (
-              <Cloud className="h-4 w-4 text-emerald-700" />
-            ) : (
-              <Database className="h-4 w-4 text-stone-500" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs font-semibold text-stone-800">
+              {storageMode === "supabase" ? (
+                <Cloud className="h-4 w-4 shrink-0 text-emerald-700" />
+              ) : (
+                <Database className="h-4 w-4 shrink-0 text-stone-500" />
+              )}
+              <span className="truncate">
+                {userEmail
+                  ? userEmail
+                  : storageMode === "supabase"
+                  ? "Supabase Cloud"
+                  : "Local SQLite Storage"}
+              </span>
+            </div>
+            {userEmail && (
+              <p className="mt-0.5 pl-6 text-[11px] text-stone-400">
+                Private pantry synced to cloud
+              </p>
             )}
-            <span>
-              {storageMode === "supabase" ? "Supabase Cloud Postgres" : "Local SQLite Storage"}
-            </span>
           </div>
 
           {authEnabled && (
             <button
               type="button"
-              onClick={handleLock}
-              className="inline-flex items-center gap-1 rounded-xl bg-stone-100 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-200"
+              onClick={handleSignOut}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-stone-100 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-200"
             >
-              <Lock className="h-3.5 w-3.5" />
-              Lock
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
             </button>
           )}
         </div>
