@@ -9,6 +9,7 @@ import {
   Download,
   LogOut,
   ReceiptText,
+  RefreshCw,
   Sparkles,
   Upload,
 } from "lucide-react";
@@ -171,22 +172,30 @@ export function ProductCatalogView({
           }}
         />
 
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 active:scale-[0.98]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Reload App
+          </button>
           <a
             href="/api/export"
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 active:scale-[0.98]"
           >
             <Download className="h-3.5 w-3.5" />
-            Export JSON
+            Export
           </a>
           <button
             type="button"
             disabled={importing}
             onClick={() => importInputRef.current?.click()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 active:scale-[0.98] disabled:opacity-50"
           >
             <Upload className="h-3.5 w-3.5" />
-            {importing ? "Importing..." : "Import JSON"}
+            {importing ? "Importing…" : "Import"}
           </button>
         </div>
 

@@ -288,7 +288,11 @@ export function ReceiptScannerSheet({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div
+          className={`flex-1 overflow-y-auto overscroll-contain px-5 py-4 ${
+            step !== "review" ? "pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-4" : ""
+          }`}
+        >
           {step === "capture" && (
             <div className="space-y-4">
               {!geminiConfigured && (
@@ -432,7 +436,7 @@ export function ReceiptScannerSheet({
                     value={storeName}
                     onChange={(e) => setStoreName(e.target.value)}
                     placeholder="e.g. Trader Joe's"
-                    className="w-full rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium focus:border-emerald-700 focus:outline-none"
+                    className="w-full rounded-xl border border-stone-200 px-3 py-2 text-base font-medium focus:border-emerald-700 focus:outline-none sm:text-xs"
                   />
                 </div>
                 <div>
@@ -443,7 +447,7 @@ export function ReceiptScannerSheet({
                     type="date"
                     value={purchasedAt}
                     onChange={(e) => setPurchasedAt(e.target.value)}
-                    className="w-full rounded-xl border border-stone-200 px-3 py-2 text-xs font-medium focus:border-emerald-700 focus:outline-none"
+                    className="w-full rounded-xl border border-stone-200 px-3 py-2 text-base font-medium focus:border-emerald-700 focus:outline-none sm:text-xs"
                   />
                 </div>
               </div>
@@ -518,7 +522,7 @@ export function ReceiptScannerSheet({
                               onChange={(e) =>
                                 updateReviewItem(item.clientId, { name: e.target.value })
                               }
-                              className="min-w-[140px] flex-1 rounded-lg border border-transparent bg-transparent px-1 py-0.5 text-sm font-semibold text-stone-900 focus:border-stone-300 focus:bg-white focus:outline-none"
+                              className="min-w-[140px] flex-1 rounded-lg border border-transparent bg-transparent px-1 py-0.5 text-base font-semibold text-stone-900 focus:border-stone-300 focus:bg-white focus:outline-none sm:text-sm"
                             />
                             {item.matchedFromCatalog && (
                               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
@@ -613,7 +617,7 @@ export function ReceiptScannerSheet({
 
         {/* Footer CTA for Review Step */}
         {step === "review" && (
-          <div className="border-t border-stone-100 bg-white px-5 py-3.5">
+          <div className="border-t border-stone-100 bg-white px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-3.5">
             <button
               type="button"
               disabled={committing || selectedCount === 0}

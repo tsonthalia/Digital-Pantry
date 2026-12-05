@@ -136,7 +136,7 @@ export function ItemDetailSheet({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/40 backdrop-blur-[2px] sm:items-center sm:p-4">
-      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl">
+      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl sm:pb-5">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 pb-3">
           <div>
@@ -247,7 +247,7 @@ export function ItemDetailSheet({
                 min="0"
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
               />
             </div>
             <div>
@@ -256,7 +256,7 @@ export function ItemDetailSheet({
                 type="text"
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
               />
             </div>
           </div>
@@ -270,7 +270,7 @@ export function ItemDetailSheet({
                 type="date"
                 value={effectiveDate}
                 onChange={(e) => setEffectiveDate(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
               />
             </div>
             <div>
@@ -281,7 +281,7 @@ export function ItemDetailSheet({
                 type="date"
                 value={printedDate}
                 onChange={(e) => setPrintedDate(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
               />
             </div>
           </div>
@@ -293,7 +293,7 @@ export function ItemDetailSheet({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Optional note for this item..."
-              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 px-3 py-2 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
             />
           </div>
 
@@ -322,7 +322,7 @@ export function ItemDetailSheet({
                       min="1"
                       value={pantryDays}
                       onChange={(e) => setPantryDays(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                   <div>
@@ -332,7 +332,7 @@ export function ItemDetailSheet({
                       min="1"
                       value={fridgeDays}
                       onChange={(e) => setFridgeDays(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                   <div>
@@ -342,7 +342,7 @@ export function ItemDetailSheet({
                       min="1"
                       value={freezerDays}
                       onChange={(e) => setFreezerDays(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                 </div>
@@ -357,7 +357,7 @@ export function ItemDetailSheet({
                       min="1"
                       value={openedFridgeDays}
                       onChange={(e) => setOpenedFridgeDays(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                   <div>
@@ -369,7 +369,7 @@ export function ItemDetailSheet({
                       min="1"
                       value={openedPantryDays}
                       onChange={(e) => setOpenedPantryDays(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                 </div>
@@ -383,7 +383,7 @@ export function ItemDetailSheet({
                     value={aliasesText}
                     onChange={(e) => setAliasesText(e.target.value)}
                     placeholder="e.g. TJ ORG OAT BEV, Oatly"
-                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                   />
                 </div>
 

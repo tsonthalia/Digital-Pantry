@@ -10,6 +10,40 @@ body {
   background-color: var(--background);
   color: var(--foreground);
   -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  -webkit-touch-callout: none;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-y: none;
+  overscroll-behavior-x: none;
+}
+
+/* Native app feel: prevent accidental text selection on UI controls while keeping inputs selectable */
+button,
+a,
+nav,
+header,
+[role="button"] {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+select {
+  touch-action: manipulation;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* Prevent iOS Safari / Home Screen PWA auto-zoom when focusing form fields (< 16px triggers zoom) */
+@media (max-width: 768px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 /* Hide horizontal scrollbar on filter pill bars while keeping touch scroll smooth */

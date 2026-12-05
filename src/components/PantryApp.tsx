@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   BookOpen,
@@ -8,6 +9,7 @@ import {
   CheckCircle2,
   Package,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   X,
@@ -16,6 +18,7 @@ import { AddItemSheet } from "./AddItemSheet";
 import { InventoryCard } from "./InventoryCard";
 import { ItemDetailSheet } from "./ItemDetailSheet";
 import { ProductCatalogView } from "./ProductCatalogView";
+import { PullToRefreshIndicator, usePullToRefresh } from "./PullToRefresh";
 import { ReceiptScannerSheet } from "./ReceiptScannerSheet";
 import { formatCountdown, formatQuantity } from "@/lib/format";
 import {
@@ -62,6 +65,7 @@ export function PantryApp({
   authEnabled,
   userEmail,
 }: PantryAppProps) {
+  const router = useRouter();
   const [items, setItems] = useState<InventoryItemWithProduct[]>(initialItems);
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [recentScans, setRecentScans] = useState<ReceiptScanRecord[]>(initialScans);
@@ -75,7 +79,9 @@ export function PantryApp({
   const [addInitialName, setAddInitialName] = useState("");
   const [selectedItem, setSelectedItem] = useState<InventoryItemWithProduct | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const lastHiddenAtRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string, undoInput?: AddInventoryInput) => {
     setToast({ message, undoInput });
@@ -93,6 +99,16 @@ export function PantryApp({
       fetch("/api/products", { cache: "no-store" }),
       fetch("/api/receipts/scan", { cache: "no-store" }),
     ]);
+
+    if (invRes.status === 401 || prodRes.status === 401 || scanRes.status === 401) {
+      window.location.reload();
+      return;
+    }
+
+    if (!invRes.ok && !prodRes.ok) {
+      throw new Error("Failed to refresh pantry");
+    }
+
     if (invRes.ok) {
       const invData = (await invRes.json()) as { items: InventoryItemWithProduct[] };
       setItems(invData.items);
@@ -110,6 +126,65 @@ export function PantryApp({
       setRecentScans(scanData.recentScans ?? []);
     }
   }, []);
+
+  const handlePullRefresh = useCallback(async () => {
+    try {
+      await refreshData();
+      router.refresh();
+    } catch {
+      showToast("Couldn't refresh — check your connection");
+    }
+  }, [refreshData, router, showToast]);
+
+  const handleManualRefresh = useCallback(async () => {
+    if (manualRefreshing) return;
+    setManualRefreshing(true);
+    const startedAt = Date.now();
+    try {
+      await refreshData();
+      router.refresh();
+      showToast("Pantry refreshed");
+    } catch {
+      showToast("Couldn't refresh — check your connection");
+    } finally {
+      const remaining = Math.max(0, 350 - (Date.now() - startedAt));
+      window.setTimeout(() => setManualRefreshing(false), remaining);
+    }
+  }, [manualRefreshing, refreshData, router, showToast]);
+
+  const anySheetOpen = addSheetOpen || receiptSheetOpen || selectedItem !== null;
+
+  const pullToRefresh = usePullToRefresh({
+    onRefresh: handlePullRefresh,
+    disabled: anySheetOpen,
+  });
+
+  // Lock background scroll while a bottom sheet is open so mobile touch scrolling stays inside the sheet
+  useEffect(() => {
+    if (!anySheetOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [anySheetOpen]);
+
+  // Silently refresh when returning to the Home Screen app after being away for 30+ seconds
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        lastHiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === "visible" && lastHiddenAtRef.current !== null) {
+        const awayMs = Date.now() - lastHiddenAtRef.current;
+        lastHiddenAtRef.current = null;
+        if (awayMs >= 30_000) {
+          void refreshData().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [refreshData]);
 
   const counts: Counts = useMemo(() => {
     return {
@@ -306,13 +381,15 @@ export function PantryApp({
   ];
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-xl flex-col pb-24">
+    <div className="mx-auto flex min-h-dvh max-w-xl flex-col pb-[calc(6rem+env(safe-area-inset-bottom))]">
       {/* Sticky Top Header & Instant Search */}
-      <header className="sticky top-0 z-30 border-b border-stone-200/70 bg-[#FAF9F6]/95 px-4 pt-4 pb-3 backdrop-blur-md">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-stone-900">Digital Pantry</h1>
-            <p className="text-xs text-stone-500">
+      <header className="sticky top-0 z-30 border-b border-stone-200/70 bg-[#FAF9F6]/95 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-lg font-bold tracking-tight text-stone-900 sm:text-xl">
+              Digital Pantry
+            </h1>
+            <p className="truncate text-xs text-stone-500">
               {counts.all} {counts.all === 1 ? "item" : "items"} tracked
               {counts.expiring > 0 && (
                 <span className="ml-1.5 font-semibold text-amber-700">
@@ -322,11 +399,27 @@ export function PantryApp({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => void handleManualRefresh()}
+              disabled={manualRefreshing || pullToRefresh.isRefreshing}
+              aria-label="Refresh pantry"
+              title="Refresh pantry"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-stone-200/90 bg-white text-stone-600 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:bg-stone-100 active:scale-95 disabled:opacity-70 sm:h-10 sm:w-10"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${
+                  manualRefreshing || pullToRefresh.isRefreshing
+                    ? "animate-spin text-[#1B4332]"
+                    : ""
+                }`}
+              />
+            </button>
             <button
               type="button"
               onClick={() => setReceiptSheetOpen(true)}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-[#1B4332] transition hover:bg-emerald-100 active:scale-95"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-[#1B4332] transition hover:bg-emerald-100 active:scale-95 sm:h-10 sm:px-3.5"
             >
               <Camera className="h-4 w-4" />
               Scan
@@ -334,7 +427,7 @@ export function PantryApp({
             <button
               type="button"
               onClick={() => openAddModal()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#1B4332] px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-[#143326] active:scale-95"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1B4332] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#143326] active:scale-95 sm:h-10 sm:px-4"
             >
               <Plus className="h-4 w-4" />
               Add
@@ -352,7 +445,7 @@ export function PantryApp({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Check if you have something… e.g. oat milk, pasta"
-                className="w-full rounded-2xl border border-stone-200/90 bg-white py-2.5 pr-9 pl-10 text-sm text-stone-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none"
+                className="w-full rounded-2xl border border-stone-200/90 bg-white py-2.5 pr-9 pl-10 text-base text-stone-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none sm:text-sm"
               />
               {searchQuery && (
                 <button
@@ -399,6 +492,9 @@ export function PantryApp({
           </>
         )}
       </header>
+
+      {/* Pull-to-refresh indicator (works in iOS/Android standalone Home Screen mode) */}
+      <PullToRefreshIndicator {...pullToRefresh} />
 
       {/* Main Content */}
       <main className="flex-1 px-4 pt-3">
@@ -548,7 +644,7 @@ export function PantryApp({
 
       {/* Toast Notification with Optional Undo */}
       {toast && (
-        <div className="fixed right-4 bottom-20 left-4 z-40 mx-auto max-w-md">
+        <div className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 z-40 mx-auto max-w-md">
           <div className="flex items-center justify-between gap-3 rounded-2xl bg-stone-900 px-4 py-3 text-xs font-medium text-white shadow-lg">
             <span className="leading-snug">{toast.message}</span>
             {toast.undoInput && (
@@ -571,7 +667,7 @@ export function PantryApp({
       )}
 
       {/* Mobile Bottom Tab Bar */}
-      <nav className="fixed right-0 bottom-0 left-0 z-30 border-t border-stone-200/80 bg-white/95 backdrop-blur-md">
+      <nav className="fixed right-0 bottom-0 left-0 z-30 border-t border-stone-200/80 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
         <div className="mx-auto grid max-w-xl grid-cols-2 px-4 py-2">
           <button
             type="button"

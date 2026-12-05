@@ -105,12 +105,11 @@ function LoginFormInner({ inviteRequired }: { inviteRequired: boolean }) {
           <input
             id="auth-email"
             type="email"
-            autoFocus
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="you@example.com"
-            className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none"
+            className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-base text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none sm:text-sm"
           />
         </div>
 
@@ -128,7 +127,7 @@ function LoginFormInner({ inviteRequired }: { inviteRequired: boolean }) {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder={mode === "signup" ? "At least 8 characters" : "Enter your password"}
-            className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none"
+            className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-base text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none sm:text-sm"
           />
         </div>
 
@@ -150,7 +149,7 @@ function LoginFormInner({ inviteRequired }: { inviteRequired: boolean }) {
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
                 placeholder="Enter invite code"
-                className="w-full rounded-2xl border border-stone-300 bg-white py-3 pr-4 pl-10 text-sm uppercase tracking-wider text-stone-900 placeholder:normal-case placeholder:tracking-normal placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none"
+                className="w-full rounded-2xl border border-stone-300 bg-white py-3 pr-4 pl-10 text-base uppercase tracking-wider text-stone-900 placeholder:normal-case placeholder:tracking-normal placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none sm:text-sm"
               />
             </div>
           </div>
@@ -187,7 +186,7 @@ function LoginFormInner({ inviteRequired }: { inviteRequired: boolean }) {
 
 export function LoginForm({ inviteRequired }: { inviteRequired: boolean }) {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#FAF9F6] px-4 py-8">
+    <main className="flex min-h-dvh items-center justify-center bg-[#FAF9F6] px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
       <div className="w-full max-w-sm rounded-3xl border border-stone-200/80 bg-white p-6 shadow-sm">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1B4332] text-white">
           <UtensilsCrossed className="h-5 w-5" />

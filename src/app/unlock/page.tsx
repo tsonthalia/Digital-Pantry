@@ -52,12 +52,11 @@ function UnlockForm() {
         <input
           id="pantry-password"
           type="password"
-          autoFocus
           autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Enter your pantry password"
-          className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none"
+          className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-base text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none sm:text-sm"
         />
       </div>
 
@@ -85,7 +84,7 @@ function UnlockForm() {
 
 export default function UnlockPage() {
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#FAF9F6] px-4">
+    <main className="flex min-h-dvh items-center justify-center bg-[#FAF9F6] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div className="w-full max-w-sm rounded-3xl border border-stone-200/80 bg-white p-6 shadow-sm">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1B4332] text-white">
           <Lock className="h-5 w-5" />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Loader2, Sparkles, X } from "lucide-react";
 import { formatDurationDays } from "@/lib/format";
 import { inferShelfLifeFromName } from "@/lib/shelf-life";
@@ -35,6 +35,7 @@ export function AddItemSheet({
   onClose,
   onAdded,
 }: AddItemSheetProps) {
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initialName);
   const [selectedProductId, setSelectedProductId] = useState<string | undefined>(undefined);
   const [suggestions, setSuggestions] = useState<ShelfLifeSuggestion[]>([]);
@@ -117,6 +118,11 @@ export function AddItemSheet({
       setLocation("fridge");
       setUnit("item");
       setCategory("other");
+    }
+
+    // Only auto-focus on fine-pointer (desktop) devices so mobile keyboards don't jump the sheet
+    if (typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches) {
+      requestAnimationFrame(() => nameInputRef.current?.focus());
     }
   }, [open, initialName]);
 
@@ -230,7 +236,7 @@ export function AddItemSheet({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-stone-900/40 backdrop-blur-[2px] sm:items-center sm:p-4">
-      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl">
+      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl sm:pb-5">
         <div className="flex items-center justify-between pb-3">
           <div>
             <h2 className="text-lg font-bold text-stone-900">Add to Pantry</h2>
@@ -255,15 +261,15 @@ export function AddItemSheet({
               Item name
             </label>
             <input
+              ref={nameInputRef}
               type="text"
-              autoFocus
               value={name}
               onChange={(e) => {
                 setName(e.target.value);
                 setSelectedProductId(undefined);
               }}
               placeholder="e.g. Oat Milk, Chicken Breast, Pasta Sauce"
-              className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none sm:text-sm"
             />
 
             {suggestions.length > 0 && name.trim().length > 0 && (
@@ -379,7 +385,7 @@ export function AddItemSheet({
                 min="0.1"
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
               />
             </div>
             <div>
@@ -391,7 +397,7 @@ export function AddItemSheet({
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 placeholder="carton, bag, jar, count"
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
               />
             </div>
           </div>
@@ -407,7 +413,7 @@ export function AddItemSheet({
                 type="date"
                 value={printedExpirationDate}
                 onChange={(e) => setPrintedExpirationDate(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-emerald-700 focus:outline-none"
+                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
               />
             </div>
 
@@ -434,7 +440,7 @@ export function AddItemSheet({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g. Trader Joe's, bottom shelf, half full"
-              className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm placeholder:text-stone-400 focus:border-emerald-700 focus:outline-none"
+              className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-base placeholder:text-stone-400 focus:border-emerald-700 focus:outline-none sm:text-sm"
             />
           </div>
 
@@ -465,7 +471,7 @@ export function AddItemSheet({
                       setCategory(e.target.value as ProductCategory);
                       setRulesEdited(true);
                     }}
-                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs"
+                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-base sm:text-xs"
                   >
                     {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
                       <option key={key} value={key}>
@@ -489,7 +495,7 @@ export function AddItemSheet({
                         setRulesEdited(true);
                       }}
                       placeholder="—"
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                   <div>
@@ -505,7 +511,7 @@ export function AddItemSheet({
                         setRulesEdited(true);
                       }}
                       placeholder="—"
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                   <div>
@@ -521,7 +527,7 @@ export function AddItemSheet({
                         setRulesEdited(true);
                       }}
                       placeholder="—"
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                 </div>
@@ -540,7 +546,7 @@ export function AddItemSheet({
                         setRulesEdited(true);
                       }}
                       placeholder="—"
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                   <div>
@@ -556,7 +562,7 @@ export function AddItemSheet({
                         setRulesEdited(true);
                       }}
                       placeholder="—"
-                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-base sm:text-xs"
                     />
                   </div>
                 </div>
