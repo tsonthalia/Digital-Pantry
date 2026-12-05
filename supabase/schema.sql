@@ -55,3 +55,10 @@ CREATE TABLE IF NOT EXISTS public.receipt_scans (
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.inventory_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.receipt_scans ENABLE ROW LEVEL SECURITY;
+
+-- Explicitly grant DML privileges to service_role (needed on Supabase Postgres 17+)
+-- while keeping anon and authenticated blocked.
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.products TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.inventory_items TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.receipt_scans TO service_role;
