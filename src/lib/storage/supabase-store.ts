@@ -56,6 +56,31 @@ interface SupabaseReceiptScanRow {
 let cachedClient: SupabaseClient | null = null;
 let cachedConfigKey = "";
 
+export function normalizeSupabaseUrl(raw: string): string {
+  const cleaned = raw.trim().replace(/^["']|["']$/g, "");
+  if (!cleaned) return "";
+
+  const withScheme = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+  try {
+    const parsed = new URL(withScheme);
+
+    // Handle accidental paste of Supabase dashboard URL:
+    // https://supabase.com/dashboard/project/<ref>/... -> https://<ref>.supabase.co
+    const dashboardMatch = parsed.pathname.match(/^\/dashboard\/project\/([a-z0-9_-]+)/i);
+    if (
+      (parsed.hostname === "supabase.com" || parsed.hostname === "app.supabase.com") &&
+      dashboardMatch
+    ) {
+      return `https://${dashboardMatch[1]}.supabase.co`;
+    }
+
+    // Strip any extra path such as /rest/v1 or trailing slashes
+    return parsed.origin;
+  } catch {
+    return cleaned.replace(/\/rest\/v1\/?$/i, "").replace(/\/+$/, "");
+  }
+}
+
 export function isSupabaseConfigured(): boolean {
   return Boolean(
     process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
@@ -63,11 +88,14 @@ export function isSupabaseConfigured(): boolean {
 }
 
 function getSupabaseClient(): SupabaseClient {
-  const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url || !key) {
+  const rawUrl = process.env.SUPABASE_URL?.trim();
+  const rawKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!rawUrl || !rawKey) {
     throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set.");
   }
+
+  const url = normalizeSupabaseUrl(rawUrl);
+  const key = rawKey.replace(/^["']|["']$/g, "");
 
   const configKey = `${url}::${key.slice(0, 12)}`;
   if (!cachedClient || cachedConfigKey !== configKey) {

@@ -23,6 +23,7 @@ import {
 } from "../repository.ts";
 import { getDemoReceiptResult, normalizeParsedReceipt } from "../receipt-parser.ts";
 import { createSessionToken, verifyPassword, verifySessionToken } from "../auth.ts";
+import { normalizeSupabaseUrl } from "../storage/supabase-store.ts";
 
 describe("shelf-life engine", () => {
   it("infers sensible rules for known grocery items", () => {
@@ -288,5 +289,26 @@ describe("single-user password lock", () => {
     // Expired token (91 days later) is rejected
     const ninetyOneDaysLater = now + 91 * 24 * 60 * 60 * 1000;
     assert.equal(await verifySessionToken(token, ninetyOneDaysLater), false);
+  });
+});
+
+describe("supabase URL normalization", () => {
+  it("strips /rest/v1 paths and converts dashboard URLs to project origin", () => {
+    assert.equal(
+      normalizeSupabaseUrl("https://abc123.supabase.co/rest/v1"),
+      "https://abc123.supabase.co"
+    );
+    assert.equal(
+      normalizeSupabaseUrl("https://abc123.supabase.co/rest/v1/"),
+      "https://abc123.supabase.co"
+    );
+    assert.equal(
+      normalizeSupabaseUrl("https://supabase.com/dashboard/project/abc123/settings/api"),
+      "https://abc123.supabase.co"
+    );
+    assert.equal(
+      normalizeSupabaseUrl("abc123.supabase.co"),
+      "https://abc123.supabase.co"
+    );
   });
 });
