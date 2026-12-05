@@ -1,0 +1,630 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Camera,
+  CheckCircle2,
+  Package,
+  Plus,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { AddItemSheet } from "./AddItemSheet";
+import { InventoryCard } from "./InventoryCard";
+import { ItemDetailSheet } from "./ItemDetailSheet";
+import { ProductCatalogView } from "./ProductCatalogView";
+import { ReceiptScannerSheet } from "./ReceiptScannerSheet";
+import { formatCountdown, formatQuantity } from "@/lib/format";
+import {
+  LOCATION_LABELS,
+  type AddInventoryInput,
+  type InventoryItemWithProduct,
+  type Product,
+  type ReceiptScanRecord,
+  type StorageLocation,
+} from "@/lib/types";
+
+type LocationFilter = "all" | StorageLocation | "expiring";
+type ActiveTab = "inventory" | "memory";
+
+interface Counts {
+  all: number;
+  fridge: number;
+  freezer: number;
+  pantry: number;
+  expiring: number;
+}
+
+interface ToastState {
+  message: string;
+  undoInput?: AddInventoryInput;
+}
+
+interface PantryAppProps {
+  initialItems: InventoryItemWithProduct[];
+  initialProducts: Product[];
+  initialScans: ReceiptScanRecord[];
+  initialGeminiConfigured: boolean;
+  storageMode: "supabase" | "sqlite";
+  authEnabled: boolean;
+}
+
+export function PantryApp({
+  initialItems,
+  initialProducts,
+  initialScans,
+  initialGeminiConfigured,
+  storageMode,
+  authEnabled,
+}: PantryAppProps) {
+  const [items, setItems] = useState<InventoryItemWithProduct[]>(initialItems);
+  const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [recentScans, setRecentScans] = useState<ReceiptScanRecord[]>(initialScans);
+  const [geminiConfigured, setGeminiConfigured] = useState(initialGeminiConfigured);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("inventory");
+  const [filter, setFilter] = useState<LocationFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const [addSheetOpen, setAddSheetOpen] = useState(false);
+  const [receiptSheetOpen, setReceiptSheetOpen] = useState(false);
+  const [addInitialName, setAddInitialName] = useState("");
+  const [selectedItem, setSelectedItem] = useState<InventoryItemWithProduct | null>(null);
+  const [seeding, setSeeding] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  const showToast = useCallback((message: string, undoInput?: AddInventoryInput) => {
+    setToast({ message, undoInput });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const refreshData = useCallback(async () => {
+    const [invRes, prodRes, scanRes] = await Promise.all([
+      fetch("/api/inventory", { cache: "no-store" }),
+      fetch("/api/products", { cache: "no-store" }),
+      fetch("/api/receipts/scan", { cache: "no-store" }),
+    ]);
+    if (invRes.ok) {
+      const invData = (await invRes.json()) as { items: InventoryItemWithProduct[] };
+      setItems(invData.items);
+    }
+    if (prodRes.ok) {
+      const prodData = (await prodRes.json()) as { products: Product[] };
+      setProducts(prodData.products);
+    }
+    if (scanRes.ok) {
+      const scanData = (await scanRes.json()) as {
+        geminiConfigured: boolean;
+        recentScans: ReceiptScanRecord[];
+      };
+      setGeminiConfigured(scanData.geminiConfigured);
+      setRecentScans(scanData.recentScans ?? []);
+    }
+  }, []);
+
+  const counts: Counts = useMemo(() => {
+    return {
+      all: items.length,
+      fridge: items.filter((i) => i.location === "fridge").length,
+      freezer: items.filter((i) => i.location === "freezer").length,
+      pantry: items.filter((i) => i.location === "pantry").length,
+      expiring: items.filter(
+        (i) =>
+          i.freshnessStatus === "expired" ||
+          i.freshnessStatus === "urgent" ||
+          i.freshnessStatus === "soon"
+      ).length,
+    };
+  }, [items]);
+
+  const trimmedQuery = searchQuery.trim();
+
+  // Search matches across the ENTIRE pantry so "Do I have X?" always checks every location
+  const searchMatchesAllLocations = useMemo(() => {
+    if (!trimmedQuery) return items;
+    const tokens = trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    return items.filter((item) => {
+      const haystack = [
+        item.product.name,
+        item.product.category,
+        item.location,
+        item.notes ?? "",
+        item.product.notes ?? "",
+        ...item.product.aliases,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return tokens.every((t) => haystack.includes(t));
+    });
+  }, [items, trimmedQuery]);
+
+  const visibleItems = useMemo(() => {
+    const base = trimmedQuery ? searchMatchesAllLocations : items;
+    if (filter === "all") return base;
+    if (filter === "expiring") {
+      return base.filter(
+        (i) =>
+          i.freshnessStatus === "expired" ||
+          i.freshnessStatus === "urgent" ||
+          i.freshnessStatus === "soon"
+      );
+    }
+    return base.filter((i) => i.location === filter);
+  }, [items, searchMatchesAllLocations, trimmedQuery, filter]);
+
+  async function handleAddItem(input: AddInventoryInput) {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "Failed to add item");
+    }
+    const { item } = (await res.json()) as { item: InventoryItemWithProduct };
+    await refreshData();
+    showToast(
+      `Added ${item.product.name} to ${LOCATION_LABELS[item.location]} (${formatCountdown(
+        item.daysUntilExpiration
+      )})`
+    );
+  }
+
+  async function handleAdjustQuantity(item: InventoryItemWithProduct, delta: number) {
+    const nextQty = Number((item.quantity + delta).toFixed(2));
+    if (nextQty <= 0) {
+      await handleDelete(item);
+      return;
+    }
+
+    const res = await fetch(`/api/inventory/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quantity: nextQty }),
+    });
+    if (res.ok) {
+      await refreshData();
+    }
+  }
+
+  async function handleMarkOpened(item: InventoryItemWithProduct) {
+    const res = await fetch(`/api/inventory/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "open" }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      item: InventoryItemWithProduct;
+      movedToFridge: boolean;
+    };
+    await refreshData();
+    const moveNote = data.movedToFridge ? " · Moved to Fridge" : "";
+    showToast(
+      `Opened ${data.item.product.name}${moveNote} (${formatCountdown(
+        data.item.daysUntilExpiration
+      )})`
+    );
+  }
+
+  async function handleMoveLocation(
+    item: InventoryItemWithProduct,
+    toLocation: StorageLocation
+  ) {
+    const res = await fetch(`/api/inventory/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "move", toLocation }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { item: InventoryItemWithProduct };
+    await refreshData();
+    showToast(
+      `Moved ${data.item.product.name} to ${LOCATION_LABELS[toLocation]} (${formatCountdown(
+        data.item.daysUntilExpiration
+      )})`
+    );
+  }
+
+  async function handleSaveItem(
+    id: string,
+    updates: Record<string, unknown>,
+    productUpdates?: Record<string, unknown>
+  ) {
+    const target = items.find((i) => i.id === id);
+    await fetch(`/api/inventory/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+
+    if (productUpdates && target) {
+      await fetch(`/api/products/${target.productId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(productUpdates),
+      });
+    }
+
+    await refreshData();
+    showToast("Saved changes");
+  }
+
+  async function handleDelete(item: InventoryItemWithProduct) {
+    const res = await fetch(`/api/inventory/${item.id}`, { method: "DELETE" });
+    if (!res.ok) return;
+    await refreshData();
+    showToast(`Marked ${item.product.name} as used up`, {
+      name: item.product.name,
+      productId: item.productId,
+      quantity: item.quantity,
+      unit: item.unit,
+      location: item.location,
+      isOpened: item.isOpened,
+      openedAt: item.openedAt,
+      addedAt: item.addedAt,
+      printedExpirationDate: item.printedExpirationDate,
+      effectiveExpirationDate: item.effectiveExpirationDate,
+      notes: item.notes,
+    });
+  }
+
+  async function handleSeedSample() {
+    setSeeding(true);
+    try {
+      const res = await fetch("/api/seed", { method: "POST" });
+      if (res.ok) {
+        await refreshData();
+        showToast("Loaded sample pantry so you can try opening, moving, and searching items!");
+      }
+    } finally {
+      setSeeding(false);
+    }
+  }
+
+  function openAddModal(prefill = "") {
+    setAddInitialName(prefill);
+    setAddSheetOpen(true);
+  }
+
+  const filterTabs: { id: LocationFilter; label: string; count: number }[] = [
+    { id: "all", label: "All", count: counts.all },
+    { id: "expiring", label: "Expiring", count: counts.expiring },
+    { id: "fridge", label: "Fridge", count: counts.fridge },
+    { id: "pantry", label: "Pantry", count: counts.pantry },
+    { id: "freezer", label: "Freezer", count: counts.freezer },
+  ];
+
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-xl flex-col pb-24">
+      {/* Sticky Top Header & Instant Search */}
+      <header className="sticky top-0 z-30 border-b border-stone-200/70 bg-[#FAF9F6]/95 px-4 pt-4 pb-3 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-stone-900">Digital Pantry</h1>
+            <p className="text-xs text-stone-500">
+              {counts.all} {counts.all === 1 ? "item" : "items"} tracked
+              {counts.expiring > 0 && (
+                <span className="ml-1.5 font-semibold text-amber-700">
+                  · {counts.expiring} expiring soon
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setReceiptSheetOpen(true)}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-[#1B4332] transition hover:bg-emerald-100 active:scale-95"
+            >
+              <Camera className="h-4 w-4" />
+              Scan
+            </button>
+            <button
+              type="button"
+              onClick={() => openAddModal()}
+              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#1B4332] px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-[#143326] active:scale-95"
+            >
+              <Plus className="h-4 w-4" />
+              Add
+            </button>
+          </div>
+        </div>
+
+        {/* Instant "Do I have X?" search bar */}
+        {activeTab === "inventory" && (
+          <>
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-stone-400" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Check if you have something… e.g. oat milk, pasta"
+                className="w-full rounded-2xl border border-stone-200/90 bg-white py-2.5 pr-9 pl-10 text-sm text-stone-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2.5 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-stone-100 text-stone-500 hover:bg-stone-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Filter Pills */}
+            <div className="no-scrollbar mt-3 flex gap-1.5 overflow-x-auto pb-0.5">
+              {filterTabs.map((tab) => {
+                const isActive = filter === tab.id;
+                const isExpiringHighlight = tab.id === "expiring" && tab.count > 0 && !isActive;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter(tab.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                      isActive
+                        ? "bg-stone-900 text-white"
+                        : isExpiringHighlight
+                        ? "bg-amber-100/80 text-amber-900 hover:bg-amber-100"
+                        : "bg-stone-200/60 text-stone-700 hover:bg-stone-200"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`text-[11px] ${
+                        isActive ? "text-stone-300" : "opacity-70"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 px-4 pt-3">
+        {activeTab === "memory" ? (
+          <ProductCatalogView
+            products={products}
+            recentScans={recentScans}
+            geminiConfigured={geminiConfigured}
+            storageMode={storageMode}
+            authEnabled={authEnabled}
+            onQuickAddProduct={(productName) => openAddModal(productName)}
+            onOpenReceiptScanner={() => setReceiptSheetOpen(true)}
+            onImported={async ({ productsImported, itemsImported }) => {
+              await refreshData();
+              showToast(
+                `Imported ${itemsImported} ${itemsImported === 1 ? "item" : "items"} & ${productsImported} new products`
+              );
+            }}
+          />
+        ) : (
+          <div className="space-y-3">
+            {/* Instant "Do I have X?" answer card when searching */}
+            {trimmedQuery && (
+              <div
+                className={`rounded-2xl border px-3.5 py-3 text-xs ${
+                  searchMatchesAllLocations.length > 0
+                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                    : "border-stone-200 bg-white text-stone-700"
+                }`}
+              >
+                {searchMatchesAllLocations.length > 0 ? (
+                  <div className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                    <div>
+                      <span className="font-semibold">
+                        Yes — found {searchMatchesAllLocations.length}{" "}
+                        {searchMatchesAllLocations.length === 1 ? "match" : "matches"} for &ldquo;
+                        {trimmedQuery}&rdquo;:
+                      </span>{" "}
+                      {searchMatchesAllLocations
+                        .slice(0, 3)
+                        .map(
+                          (m) =>
+                            `${formatQuantity(m.quantity, m.unit)} ${m.product.name} (${
+                              LOCATION_LABELS[m.location]
+                            })`
+                        )
+                        .join(", ")}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-stone-400" />
+                      <span>
+                        No <span className="font-semibold">&ldquo;{trimmedQuery}&rdquo;</span> in
+                        your pantry right now.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openAddModal(trimmedQuery)}
+                      className="shrink-0 rounded-xl bg-[#1B4332] px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      + Add it
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Empty State (Brand new pantry) */}
+            {items.length === 0 ? (
+              <div className="mt-4 rounded-3xl border border-stone-200 bg-white p-7 text-center shadow-xs">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-[#1B4332]">
+                  <Sparkles className="h-6 w-6" />
+                </div>
+                <h2 className="mt-3 text-base font-bold text-stone-900">
+                  Your Digital Pantry is ready
+                </h2>
+                <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-stone-500">
+                  Add items from your fridge, freezer, and pantry. Shelf life is inferred
+                  automatically and updates when you open or freeze something.
+                </p>
+
+                <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setReceiptSheetOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[#1B4332] px-5 py-3 text-xs font-semibold text-white hover:bg-[#143326]"
+                  >
+                    <Camera className="h-4 w-4" />
+                    Scan a Receipt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAddModal()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-stone-200 bg-white px-5 py-3 text-xs font-semibold text-stone-800 hover:bg-stone-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add Manually
+                  </button>
+                  <button
+                    type="button"
+                    disabled={seeding}
+                    onClick={handleSeedSample}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-stone-200 bg-stone-50 px-5 py-3 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+                  >
+                    {seeding ? "Loading..." : "Load Sample"}
+                  </button>
+                </div>
+              </div>
+            ) : visibleItems.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-stone-300 bg-white/80 p-8 text-center">
+                <p className="text-sm font-semibold text-stone-700">
+                  Nothing in {filter === "expiring" ? "Expiring Soon" : filter}
+                  {trimmedQuery ? ` matching "${trimmedQuery}"` : ""}
+                </p>
+                {filter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter("all")}
+                    className="mt-3 rounded-xl bg-stone-100 px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-200"
+                  >
+                    Show all locations
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {visibleItems.map((item) => (
+                  <InventoryCard
+                    key={item.id}
+                    item={item}
+                    onSelect={(it) => setSelectedItem(it)}
+                    onAdjustQuantity={handleAdjustQuantity}
+                    onMarkOpened={handleMarkOpened}
+                    onMoveLocation={handleMoveLocation}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Toast Notification with Optional Undo */}
+      {toast && (
+        <div className="fixed right-4 bottom-20 left-4 z-40 mx-auto max-w-md">
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-stone-900 px-4 py-3 text-xs font-medium text-white shadow-lg">
+            <span className="leading-snug">{toast.message}</span>
+            {toast.undoInput && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const restore = toast.undoInput;
+                  setToast(null);
+                  if (restore) {
+                    await handleAddItem(restore);
+                  }
+                }}
+                className="shrink-0 rounded-lg bg-emerald-500/20 px-2.5 py-1 font-semibold text-emerald-300 hover:bg-emerald-500/30"
+              >
+                Undo
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Tab Bar */}
+      <nav className="fixed right-0 bottom-0 left-0 z-30 border-t border-stone-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto grid max-w-xl grid-cols-2 px-4 py-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab("inventory")}
+            className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+              activeTab === "inventory" ? "text-[#1B4332]" : "text-stone-400 hover:text-stone-600"
+            }`}
+          >
+            <Package className="h-5 w-5" />
+            <span>Pantry</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("memory")}
+            className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+              activeTab === "memory" ? "text-[#1B4332]" : "text-stone-400 hover:text-stone-600"
+            }`}
+          >
+            <BookOpen className="h-5 w-5" />
+            <span>Product Memory</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Modals / Bottom Sheets */}
+      <AddItemSheet
+        open={addSheetOpen}
+        initialName={addInitialName}
+        geminiConfigured={geminiConfigured}
+        onClose={() => setAddSheetOpen(false)}
+        onAdded={handleAddItem}
+      />
+
+      <ReceiptScannerSheet
+        open={receiptSheetOpen}
+        geminiConfigured={geminiConfigured}
+        onClose={() => setReceiptSheetOpen(false)}
+        onCommitted={async ({ addedCount, storeName }) => {
+          await refreshData();
+          setActiveTab("inventory");
+          showToast(
+            `Added ${addedCount} ${addedCount === 1 ? "item" : "items"}${
+              storeName ? ` from ${storeName}` : " from receipt"
+            }`
+          );
+        }}
+      />
+
+      <ItemDetailSheet
+        item={selectedItem}
+        onClose={() => setSelectedItem(null)}
+        onSaveItem={handleSaveItem}
+        onMarkOpened={handleMarkOpened}
+        onMoveLocation={handleMoveLocation}
+        onDelete={handleDelete}
+      />
+    </div>
+  );
+}
