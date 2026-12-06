@@ -23,6 +23,10 @@ export function formatCountdown(daysUntilExpiration: number | null): string {
     const weeks = Math.round(daysUntilExpiration / 7);
     return `${weeks}w left`;
   }
+  if (daysUntilExpiration >= 365) {
+    const years = Math.round(daysUntilExpiration / 365);
+    return `${years}yr left`;
+  }
   const months = Math.round(daysUntilExpiration / 30);
   return `${months}mo left`;
 }

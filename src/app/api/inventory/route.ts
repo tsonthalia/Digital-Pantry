@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolvePantryContext } from "@/lib/pantry-context";
-import type { AddInventoryInput, StorageLocation } from "@/lib/types";
+import type { AddInventoryInput, InventoryFilter } from "@/lib/types";
 
 export async function GET(request: NextRequest) {
   try {
@@ -13,9 +13,9 @@ export async function GET(request: NextRequest) {
     const locationParam = searchParams.get("location") ?? "all";
     const query = searchParams.get("q") ?? "";
 
-    const validLocations = new Set(["all", "fridge", "freezer", "pantry", "expiring"]);
+    const validLocations = new Set(["all", "fridge", "freezer", "pantry", "spices", "expiring"]);
     const location = validLocations.has(locationParam)
-      ? (locationParam as StorageLocation | "all" | "expiring")
+      ? (locationParam as InventoryFilter)
       : "all";
 
     const allItems = await ctx.repo.listInventory();
@@ -23,7 +23,9 @@ export async function GET(request: NextRequest) {
       all: allItems.length,
       fridge: allItems.filter((i) => i.location === "fridge").length,
       freezer: allItems.filter((i) => i.location === "freezer").length,
-      pantry: allItems.filter((i) => i.location === "pantry").length,
+      pantry: allItems.filter((i) => i.location === "pantry" && i.product.category !== "spices")
+        .length,
+      spices: allItems.filter((i) => i.product.category === "spices").length,
       expiring: allItems.filter(
         (i) =>
           i.freshnessStatus === "expired" ||
