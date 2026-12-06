@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import {
+  BookmarkPlus,
   BookOpen,
   CalendarDays,
   Check,
@@ -10,6 +11,7 @@ import {
   ChevronUp,
   Copy,
   Minus,
+  PackagePlus,
   Plus,
   RotateCcw,
   Settings2,
@@ -20,10 +22,13 @@ import {
   X,
 } from "lucide-react";
 import {
+  buildPutAwayDraftsFromCheckedGroceries,
   computeWeeklyGroceryList,
   formatGroceryListAsText,
+  type PutAwayGroceryDraft,
 } from "@/lib/grocery-list";
 import { inferShelfLifeFromName } from "@/lib/shelf-life";
+import { PutAwayGroceriesSheet } from "./PutAwayGroceriesSheet";
 import {
   CATEGORY_LABELS,
   LOCATION_LABELS,
@@ -31,6 +36,7 @@ import {
   type GroceryListState,
   type InventoryItemWithProduct,
   type ManualGroceryItem,
+  type Product,
   type ProductCategory,
   type Recipe,
   type UpdateGroceryListStateInput,
@@ -41,12 +47,14 @@ interface WeeklyPlanAndShopViewProps {
   planItems: WeeklyPlanItemWithRecipe[];
   recipes: Recipe[];
   inventory: InventoryItemWithProduct[];
+  products: Product[];
   preferences: CookingPreferences;
   groceryState: GroceryListState;
   onOpenGenerate: () => void;
   onOpenPreferences: () => void;
   onSelectRecipe: (recipe: Recipe) => void;
   onAddRecipeToPlan: (recipe: Recipe) => Promise<void>;
+  onSaveRecipeToBook: (recipe: Recipe) => Promise<void>;
   onUpdatePlanItem: (
     id: string,
     updates: Partial<{ servings: number; cooked: boolean; label: string | null }>
@@ -54,6 +62,7 @@ interface WeeklyPlanAndShopViewProps {
   onRemovePlanItem: (id: string) => Promise<void>;
   onClearWeek: () => Promise<void>;
   onUpdateGroceryState: (updates: UpdateGroceryListStateInput) => Promise<void>;
+  onPutAwayGroceries: (selectedDrafts: PutAwayGroceryDraft[]) => Promise<void>;
   onNotify: (message: string) => void;
 }
 
@@ -61,16 +70,19 @@ export function WeeklyPlanAndShopView({
   planItems,
   recipes,
   inventory,
+  products,
   preferences,
   groceryState,
   onOpenGenerate,
   onOpenPreferences,
   onSelectRecipe,
   onAddRecipeToPlan,
+  onSaveRecipeToBook,
   onUpdatePlanItem,
   onRemovePlanItem,
   onClearWeek,
   onUpdateGroceryState,
+  onPutAwayGroceries,
   onNotify,
 }: WeeklyPlanAndShopViewProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -79,6 +91,9 @@ export function WeeklyPlanAndShopView({
   const [manualName, setManualName] = useState("");
   const [manualCategory, setManualCategory] = useState<ProductCategory | "auto">("auto");
   const [confirmClear, setConfirmClear] = useState(false);
+  const [savingToBookId, setSavingToBookId] = useState<string | null>(null);
+  const [putAwayOpen, setPutAwayOpen] = useState(false);
+  const [putAwayDrafts, setPutAwayDrafts] = useState<PutAwayGroceryDraft[]>([]);
 
   const groceryList = useMemo(
     () =>
@@ -166,6 +181,26 @@ export function WeeklyPlanAndShopView({
       onNotify("Grocery list copied to clipboard");
     } catch {
       onNotify("Couldn't copy automatically — select text to copy");
+    }
+  }
+
+  function handleOpenPutAway() {
+    const drafts = buildPutAwayDraftsFromCheckedGroceries({
+      groceryList,
+      products,
+    });
+    if (drafts.length === 0) return;
+    setPutAwayDrafts(drafts);
+    setPutAwayOpen(true);
+  }
+
+  async function handleSaveEntryToBook(recipe: Recipe) {
+    if (savingToBookId) return;
+    setSavingToBookId(recipe.id);
+    try {
+      await onSaveRecipeToBook(recipe);
+    } finally {
+      setSavingToBookId(null);
     }
   }
 
@@ -312,13 +347,20 @@ export function WeeklyPlanAndShopView({
                     }}
                     className="min-w-0 flex-1 cursor-pointer"
                   >
-                    <p
-                      className={`text-sm font-bold ${
-                        entry.cooked ? "text-stone-400 line-through" : "text-stone-900"
-                      }`}
-                    >
-                      {entry.recipe.title}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p
+                        className={`text-sm font-bold ${
+                          entry.cooked ? "text-stone-400 line-through" : "text-stone-900"
+                        }`}
+                      >
+                        {entry.recipe.title}
+                      </p>
+                      {!entry.recipe.inBook && (
+                        <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          This week only
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-0.5 text-[11px] text-stone-500">
                       {entry.cooked ? "Cooked · ingredients removed from list" : "Tap to view steps"}
                     </p>
@@ -365,6 +407,23 @@ export function WeeklyPlanAndShopView({
                     </button>
                   </div>
                 </div>
+
+                {!entry.recipe.inBook && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-stone-100 pt-2.5">
+                    <span className="text-[11px] text-stone-500">
+                      Not in your Recipe Book yet
+                    </span>
+                    <button
+                      type="button"
+                      disabled={savingToBookId === entry.recipe.id}
+                      onClick={() => void handleSaveEntryToBook(entry.recipe)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-[11px] font-semibold text-[#1B4332] transition hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      <BookmarkPlus className="h-3.5 w-3.5" />
+                      {savingToBookId === entry.recipe.id ? "Saving..." : "Save to Book"}
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -400,15 +459,42 @@ export function WeeklyPlanAndShopView({
               {groceryList.summary.needToBuyCount - groceryList.summary.checkedCount} left to buy
             </span>
             {groceryList.summary.checkedCount > 0 && (
-              <span className="rounded-full bg-stone-200 px-3 py-1 text-[11px] font-semibold text-stone-700">
+              <button
+                type="button"
+                onClick={handleOpenPutAway}
+                className="rounded-full bg-stone-200 px-3 py-1 text-[11px] font-semibold text-stone-700 transition hover:bg-stone-300/80"
+              >
                 {groceryList.summary.checkedCount} in cart
-              </span>
+              </button>
             )}
             {groceryList.summary.inPantryCount > 0 && (
               <span className="rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-700">
                 {groceryList.summary.inPantryCount} already in pantry
               </span>
             )}
+          </div>
+        )}
+
+        {/* Complete Shopping -> Add Checked Items to Pantry / Fridge Banner */}
+        {groceryList.summary.checkedCount > 0 && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200/90 bg-emerald-50/80 px-4 py-3 shadow-xs">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-emerald-950">
+                {groceryList.summary.checkedCount}{" "}
+                {groceryList.summary.checkedCount === 1 ? "item" : "items"} checked off
+              </p>
+              <p className="text-[11px] text-emerald-800/85">
+                Done shopping? Stock them straight into your fridge &amp; pantry.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenPutAway}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#143326] active:scale-[0.98]"
+            >
+              <PackagePlus className="h-3.5 w-3.5" />
+              Add to Pantry
+            </button>
           </div>
         )}
 
@@ -640,6 +726,14 @@ export function WeeklyPlanAndShopView({
           </div>
         )}
       </section>
+
+      {/* Put Away Checked Groceries Sheet */}
+      <PutAwayGroceriesSheet
+        open={putAwayOpen}
+        initialDrafts={putAwayDrafts}
+        onClose={() => setPutAwayOpen(false)}
+        onConfirm={onPutAwayGroceries}
+      />
 
       {/* Pick from Recipe Book Modal */}
       {pickerOpen && (

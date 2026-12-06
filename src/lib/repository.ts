@@ -719,8 +719,13 @@ export function createPantryRepository(store: PantryDataStore) {
     query?: string;
     category?: string;
     favoriteOnly?: boolean;
+    includePlanOnly?: boolean;
   }): Promise<Recipe[]> {
     let recipes = await store.getAllRecipes();
+
+    if (!options?.includePlanOnly) {
+      recipes = recipes.filter((r) => r.inBook !== false);
+    }
 
     if (options?.favoriteOnly) {
       recipes = recipes.filter((r) => r.isFavorite);
@@ -766,6 +771,40 @@ export function createPantryRepository(store: PantryDataStore) {
       typeof input.servings === "number" && Number.isFinite(input.servings) && input.servings > 0
         ? Math.round(input.servings)
         : 2;
+    const sourceType = input.sourceType ?? "manual";
+    const inBook = input.inBook !== undefined ? Boolean(input.inBook) : true;
+    const sanitizedIngredients = sanitizeIngredients(input.ingredients);
+
+    // Prevent accidental duplicate recipes (e.g. rapid taps or re-saving an AI draft)
+    const normalizedTitle = normalizeName(title);
+    const allRecipes = await store.getAllRecipes();
+    const incomingIngredientSig = sanitizedIngredients
+      .map((i) => normalizeName(i.name))
+      .sort()
+      .join("|");
+
+    const duplicate = allRecipes.find((existing) => {
+      if (normalizeName(existing.title) !== normalizedTitle) return false;
+      if (sourceType === "ai_generated") return true;
+      const existingSig = existing.ingredients
+        .map((i) => normalizeName(i.name))
+        .sort()
+        .join("|");
+      return existingSig === incomingIngredientSig;
+    });
+
+    if (duplicate) {
+      if (inBook && !duplicate.inBook) {
+        const promoted: Recipe = {
+          ...duplicate,
+          inBook: true,
+          updatedAt: now,
+        };
+        await store.updateRecipeRow(promoted);
+        return promoted;
+      }
+      return duplicate;
+    }
 
     const recipe: Recipe = {
       id: crypto.randomUUID(),
@@ -781,17 +820,18 @@ export function createPantryRepository(store: PantryDataStore) {
         typeof input.cookMinutes === "number" && Number.isFinite(input.cookMinutes) && input.cookMinutes >= 0
           ? Math.round(input.cookMinutes)
           : null,
-      ingredients: sanitizeIngredients(input.ingredients),
+      ingredients: sanitizedIngredients,
       instructions: Array.isArray(input.instructions)
         ? input.instructions
             .filter((s): s is string => typeof s === "string")
             .map((s) => s.trim())
             .filter(Boolean)
         : [],
-      sourceType: input.sourceType ?? "manual",
+      sourceType,
       sourceUrl: input.sourceUrl?.trim() || null,
       sourceName: input.sourceName?.trim() || null,
       isFavorite: Boolean(input.isFavorite),
+      inBook: Boolean(input.isFavorite) ? true : inBook,
       notes: input.notes?.trim() || null,
       createdAt: now,
       updatedAt: now,
@@ -854,6 +894,12 @@ export function createPantryRepository(store: PantryDataStore) {
       sourceName:
         updates.sourceName !== undefined ? updates.sourceName?.trim() || null : existing.sourceName,
       isFavorite: updates.isFavorite !== undefined ? Boolean(updates.isFavorite) : existing.isFavorite,
+      inBook:
+        updates.inBook !== undefined
+          ? Boolean(updates.inBook)
+          : updates.isFavorite === true
+          ? true
+          : existing.inBook,
       notes: updates.notes !== undefined ? updates.notes?.trim() || null : existing.notes,
       updatedAt: new Date().toISOString(),
     };
@@ -1024,11 +1070,30 @@ export function createPantryRepository(store: PantryDataStore) {
   }
 
   async function removeWeeklyPlanItem(id: string): Promise<boolean> {
-    return store.deleteWeeklyPlanItemById(id);
+    const existing = await store.getWeeklyPlanItemById(id);
+    const removed = await store.deleteWeeklyPlanItemById(id);
+    if (removed && existing) {
+      const recipe = await store.getRecipeById(existing.recipeId);
+      if (recipe && !recipe.inBook) {
+        const remainingPlan = await store.getWeeklyPlanItems();
+        const stillReferenced = remainingPlan.some((entry) => entry.recipeId === recipe.id);
+        if (!stillReferenced) {
+          await store.deleteRecipeById(recipe.id);
+        }
+      }
+    }
+    return removed;
   }
 
   async function clearWeeklyPlan(): Promise<void> {
     await store.clearWeeklyPlanItems();
+    // Clean up temporary plan-only recipes that were never saved to the Recipe Book
+    const allRecipes = await store.getAllRecipes();
+    for (const recipe of allRecipes) {
+      if (!recipe.inBook) {
+        await store.deleteRecipeById(recipe.id);
+      }
+    }
     const currentGrocery = await getGroceryListState();
     await store.upsertGroceryListState({
       checkedKeys: [],
@@ -1078,7 +1143,7 @@ export function createPantryRepository(store: PantryDataStore) {
         listProducts(),
         listInventory(),
         listReceiptScans(50),
-        listRecipes(),
+        listRecipes({ includePlanOnly: true }),
         getCookingPreferences(),
         listWeeklyPlan(),
         getGroceryListState(),
@@ -1242,6 +1307,7 @@ export function createPantryRepository(store: PantryDataStore) {
           sourceUrl: r.sourceUrl ?? null,
           sourceName: r.sourceName ?? null,
           isFavorite: r.isFavorite ?? false,
+          inBook: r.inBook ?? true,
           notes: r.notes ?? null,
         });
         if (r.id) recipeIdMap.set(r.id, created.id);

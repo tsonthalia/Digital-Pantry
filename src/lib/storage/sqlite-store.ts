@@ -73,6 +73,7 @@ interface RecipeRow {
   source_url: string | null;
   source_name: string | null;
   is_favorite: number;
+  in_recipe_book: number;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -149,6 +150,7 @@ function mapRecipe(row: RecipeRow): Recipe {
     sourceUrl: row.source_url,
     sourceName: row.source_name,
     isFavorite: Boolean(row.is_favorite),
+    inBook: row.in_recipe_book !== 0,
     notes: row.notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -494,8 +496,8 @@ export const sqliteStore: PantryDataStore = {
       INSERT INTO recipes (
         id, title, description, categories, servings, prep_minutes, cook_minutes,
         ingredients, instructions, source_type, source_url, source_name,
-        is_favorite, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        is_favorite, in_recipe_book, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
     ).run(
       recipe.id,
@@ -511,6 +513,7 @@ export const sqliteStore: PantryDataStore = {
       recipe.sourceUrl,
       recipe.sourceName,
       recipe.isFavorite ? 1 : 0,
+      recipe.inBook ? 1 : 0,
       recipe.notes,
       recipe.createdAt,
       recipe.updatedAt
@@ -534,6 +537,7 @@ export const sqliteStore: PantryDataStore = {
         source_url = ?,
         source_name = ?,
         is_favorite = ?,
+        in_recipe_book = ?,
         notes = ?,
         updated_at = ?
       WHERE id = ?
@@ -551,6 +555,7 @@ export const sqliteStore: PantryDataStore = {
       recipe.sourceUrl,
       recipe.sourceName,
       recipe.isFavorite ? 1 : 0,
+      recipe.inBook ? 1 : 0,
       recipe.notes,
       recipe.updatedAt,
       recipe.id

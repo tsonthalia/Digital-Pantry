@@ -79,6 +79,7 @@ interface SupabaseRecipeRow {
   source_url: string | null;
   source_name: string | null;
   is_favorite: boolean;
+  in_recipe_book?: boolean;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -138,6 +139,7 @@ function mapRecipe(row: SupabaseRecipeRow): Recipe {
     sourceUrl: row.source_url,
     sourceName: row.source_name,
     isFavorite: Boolean(row.is_favorite),
+    inBook: row.in_recipe_book !== false,
     notes: row.notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -456,6 +458,7 @@ export function createSupabasePantryStore(
         source_url: recipe.sourceUrl,
         source_name: recipe.sourceName,
         is_favorite: recipe.isFavorite,
+        in_recipe_book: recipe.inBook,
         notes: recipe.notes,
         created_at: recipe.createdAt,
         updated_at: recipe.updatedAt,
@@ -479,6 +482,7 @@ export function createSupabasePantryStore(
           source_url: recipe.sourceUrl,
           source_name: recipe.sourceName,
           is_favorite: recipe.isFavorite,
+          in_recipe_book: recipe.inBook,
           notes: recipe.notes,
           updated_at: recipe.updatedAt,
         })

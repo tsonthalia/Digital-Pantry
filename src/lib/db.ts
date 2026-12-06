@@ -82,6 +82,7 @@ function initializeSchema(db: DatabaseSync) {
       source_url TEXT,
       source_name TEXT,
       is_favorite INTEGER NOT NULL DEFAULT 0,
+      in_recipe_book INTEGER NOT NULL DEFAULT 1,
       notes TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -131,6 +132,12 @@ function initializeSchema(db: DatabaseSync) {
       updated_at TEXT NOT NULL
     );
   `);
+
+  // Safe migration for existing local SQLite databases created before in_recipe_book existed
+  const recipeColumns = db.prepare("PRAGMA table_info(recipes)").all() as Array<{ name?: string }>;
+  if (!recipeColumns.some((col) => col.name === "in_recipe_book")) {
+    db.exec("ALTER TABLE recipes ADD COLUMN in_recipe_book INTEGER NOT NULL DEFAULT 1;");
+  }
 }
 
 export function getDb(customPath?: string): DatabaseSync {

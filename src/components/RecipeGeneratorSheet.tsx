@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   BookmarkCheck,
   BookmarkPlus,
+  CalendarCheck,
+  CalendarPlus,
   Check,
   ChevronDown,
   ChevronUp,
@@ -32,8 +34,15 @@ interface RecipeGeneratorSheetProps {
   geminiConfigured: boolean;
   onClose: () => void;
   onOpenPreferences: () => void;
-  onSaveDraft: (draft: GeneratedRecipeDraft, addToPlan: boolean) => Promise<Recipe>;
+  onAddDraftToPlan: (draft: GeneratedRecipeDraft, existingRecipeId?: string) => Promise<Recipe>;
+  onSaveDraftToBook: (draft: GeneratedRecipeDraft, existingRecipeId?: string) => Promise<Recipe>;
   onFinishAndViewGroceryList: () => void;
+}
+
+interface DraftActionState {
+  recipeId: string;
+  inBook: boolean;
+  planned: boolean;
 }
 
 const QUICK_PROMPTS = [
@@ -43,6 +52,8 @@ const QUICK_PROMPTS = [
   "Cozy & comforting",
 ];
 
+const MAX_SEEN_TITLES = 60;
+
 export function RecipeGeneratorSheet({
   open,
   preferences,
@@ -50,7 +61,8 @@ export function RecipeGeneratorSheet({
   geminiConfigured,
   onClose,
   onOpenPreferences,
-  onSaveDraft,
+  onAddDraftToPlan,
+  onSaveDraftToBook,
   onFinishAndViewGroceryList,
 }: RecipeGeneratorSheetProps) {
   const [count, setCount] = useState(preferences.defaultRecipesPerWeek || 2);
@@ -67,9 +79,40 @@ export function RecipeGeneratorSheet({
   const [drafts, setDrafts] = useState<GeneratedRecipeDraft[]>([]);
   const [resultMode, setResultMode] = useState<"gemini" | "demo" | null>(null);
   const [expandedIndex, setExpandedIndex] = useState<number | null>(0);
-  const [savedMap, setSavedMap] = useState<Record<number, { recipeId: string; planned: boolean }>>(
-    {}
-  );
+  const [savedMap, setSavedMap] = useState<Record<number, DraftActionState>>({});
+  const [busyMap, setBusyMap] = useState<Record<number, "plan" | "book" | undefined>>({});
+
+  // Remember every recipe title shown across swaps and regenerations in this session
+  // so clicking Swap or Regenerate always explores genuinely new dishes.
+  const seenTitlesRef = useRef<string[]>([]);
+
+  function rememberTitles(titles: string[]) {
+    const next = [...seenTitlesRef.current];
+    for (const raw of titles) {
+      const t = raw.trim();
+      if (!t) continue;
+      if (!next.some((existing) => existing.toLowerCase() === t.toLowerCase())) {
+        next.unshift(t);
+      }
+    }
+    seenTitlesRef.current = next.slice(0, MAX_SEEN_TITLES);
+  }
+
+  function buildExcludeTitles(): string[] {
+    const combined = [...drafts.map((d) => d.title), ...seenTitlesRef.current];
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of combined) {
+      const t = raw.trim();
+      if (!t) continue;
+      const key = t.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(t);
+      if (deduped.length >= MAX_SEEN_TITLES) break;
+    }
+    return deduped;
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -86,10 +129,13 @@ export function RecipeGeneratorSheet({
   ).length;
 
   async function handleGenerate() {
+    if (generating) return;
     setGenerating(true);
     setError(null);
     setSavedMap({});
+    setBusyMap({});
     try {
+      const excludeTitles = buildExcludeTitles();
       const res = await fetch("/api/recipes/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -99,6 +145,7 @@ export function RecipeGeneratorSheet({
           prompt: prompt.trim() || undefined,
           usePantry,
           prioritizeExpiring: usePantry && prioritizeExpiring,
+          excludeTitles,
         }),
       });
       const data = (await res.json()) as {
@@ -109,6 +156,7 @@ export function RecipeGeneratorSheet({
       if (!res.ok || !data.recipes) {
         throw new Error(data.error || "Failed to generate recipes");
       }
+      rememberTitles(data.recipes.map((r) => r.title));
       setDrafts(data.recipes);
       setResultMode(data.mode ?? "gemini");
       setExpandedIndex(0);
@@ -120,11 +168,11 @@ export function RecipeGeneratorSheet({
   }
 
   async function handleSwapOne(index: number) {
-    if (swappingIndex !== null) return;
+    if (swappingIndex !== null || generating) return;
     setSwappingIndex(index);
     setError(null);
     try {
-      const excludeTitles = drafts.map((d) => d.title);
+      const excludeTitles = buildExcludeTitles();
       const res = await fetch("/api/recipes/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -144,7 +192,9 @@ export function RecipeGeneratorSheet({
       if (!res.ok || !data.recipes?.[0]) {
         throw new Error(data.error || "Failed to swap recipe");
       }
-      setDrafts((prev) => prev.map((d, idx) => (idx === index ? data.recipes![0] : d)));
+      const replacement = data.recipes[0];
+      rememberTitles([replacement.title]);
+      setDrafts((prev) => prev.map((d, idx) => (idx === index ? replacement : d)));
       setSavedMap((prev) => {
         const next = { ...prev };
         delete next[index];
@@ -157,31 +207,70 @@ export function RecipeGeneratorSheet({
     }
   }
 
-  async function handleSaveOne(index: number, addToPlan: boolean) {
+  async function handleAddToPlanOne(index: number) {
     const draft = drafts[index];
-    if (!draft) return;
+    const current = savedMap[index];
+    if (!draft || current?.planned || busyMap[index] || committingAll) return;
+
+    setBusyMap((prev) => ({ ...prev, [index]: "plan" }));
+    setError(null);
     try {
-      const saved = await onSaveDraft(draft, addToPlan);
+      const saved = await onAddDraftToPlan(draft, current?.recipeId);
       setSavedMap((prev) => ({
         ...prev,
-        [index]: { recipeId: saved.id, planned: addToPlan || prev[index]?.planned || false },
+        [index]: {
+          recipeId: saved.id,
+          inBook: saved.inBook || prev[index]?.inBook || false,
+          planned: true,
+        },
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save recipe");
+      setError(err instanceof Error ? err.message : "Failed to add recipe to weekly plan");
+    } finally {
+      setBusyMap((prev) => ({ ...prev, [index]: undefined }));
     }
   }
 
-  async function handleSaveAllAndShop() {
-    if (drafts.length === 0) return;
+  async function handleSaveToBookOne(index: number) {
+    const draft = drafts[index];
+    const current = savedMap[index];
+    if (!draft || current?.inBook || busyMap[index] || committingAll) return;
+
+    setBusyMap((prev) => ({ ...prev, [index]: "book" }));
+    setError(null);
+    try {
+      const saved = await onSaveDraftToBook(draft, current?.recipeId);
+      setSavedMap((prev) => ({
+        ...prev,
+        [index]: {
+          recipeId: saved.id,
+          inBook: true,
+          planned: prev[index]?.planned || false,
+        },
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save recipe to Recipe Book");
+    } finally {
+      setBusyMap((prev) => ({ ...prev, [index]: undefined }));
+    }
+  }
+
+  async function handleAddAllToPlanAndShop() {
+    if (drafts.length === 0 || committingAll) return;
     setCommittingAll(true);
     setError(null);
     try {
       for (let i = 0; i < drafts.length; i++) {
-        if (savedMap[i]?.planned) continue;
-        const saved = await onSaveDraft(drafts[i], true);
+        const existing = savedMap[i];
+        if (existing?.planned) continue;
+        const saved = await onAddDraftToPlan(drafts[i], existing?.recipeId);
         setSavedMap((prev) => ({
           ...prev,
-          [i]: { recipeId: saved.id, planned: true },
+          [i]: {
+            recipeId: saved.id,
+            inBook: saved.inBook || prev[i]?.inBook || false,
+            planned: true,
+          },
         }));
       }
       onClose();
@@ -192,6 +281,8 @@ export function RecipeGeneratorSheet({
       setCommittingAll(false);
     }
   }
+
+  const allAlreadyPlanned = drafts.length > 0 && drafts.every((_, idx) => savedMap[idx]?.planned);
 
   return (
     <div
@@ -390,13 +481,13 @@ export function RecipeGeneratorSheet({
               {generating ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Generating {count} {count === 1 ? "recipe" : "recipes"}...
+                  Generating {count} fresh {count === 1 ? "recipe" : "recipes"}...
                 </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4" />
                   {drafts.length > 0
-                    ? `Regenerate ${count} ${count === 1 ? "Recipe" : "Recipes"}`
+                    ? `Generate ${count} New ${count === 1 ? "Recipe" : "Recipes"}`
                     : `Generate ${count} ${count === 1 ? "Recipe" : "Recipes"} (${count * servings} meals)`}
                 </>
               )}
@@ -420,6 +511,7 @@ export function RecipeGeneratorSheet({
               {drafts.map((draft, idx) => {
                 const expanded = expandedIndex === idx;
                 const savedInfo = savedMap[idx];
+                const busyKind = busyMap[idx];
                 const isSwapping = swappingIndex === idx;
                 const totalMinutes = (draft.prepMinutes ?? 0) + (draft.cookMinutes ?? 0);
 
@@ -448,7 +540,7 @@ export function RecipeGeneratorSheet({
                         </div>
                         <button
                           type="button"
-                          disabled={isSwapping}
+                          disabled={isSwapping || generating}
                           onClick={() => handleSwapOne(idx)}
                           title="Swap this recipe for a different idea"
                           className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px] font-semibold text-stone-600 hover:bg-stone-100 disabled:opacity-50"
@@ -497,36 +589,61 @@ export function RecipeGeneratorSheet({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            disabled={Boolean(savedInfo)}
-                            onClick={() => handleSaveOne(idx, false)}
-                            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                              savedInfo
+                            disabled={Boolean(savedInfo?.inBook) || Boolean(busyKind) || committingAll}
+                            onClick={() => handleSaveToBookOne(idx)}
+                            title="Save permanently to your Recipe Book"
+                            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition disabled:cursor-not-allowed ${
+                              savedInfo?.inBook
                                 ? "bg-emerald-50 text-emerald-700"
-                                : "border border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                                : "border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 disabled:opacity-60"
                             }`}
                           >
-                            {savedInfo ? (
+                            {busyKind === "book" ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Saving...
+                              </>
+                            ) : savedInfo?.inBook ? (
                               <>
                                 <BookmarkCheck className="h-3.5 w-3.5" />
-                                Saved
+                                In Book
                               </>
                             ) : (
                               <>
                                 <BookmarkPlus className="h-3.5 w-3.5" />
-                                Save
+                                Save to Book
                               </>
                             )}
                           </button>
 
-                          {!savedInfo?.planned && (
-                            <button
-                              type="button"
-                              onClick={() => handleSaveOne(idx, true)}
-                              className="inline-flex items-center gap-1 rounded-xl bg-[#E8F3EE] px-2.5 py-1.5 text-[11px] font-semibold text-[#1B4332] hover:bg-[#d7ebdf]"
-                            >
-                              + Plan
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            disabled={Boolean(savedInfo?.planned) || Boolean(busyKind) || committingAll}
+                            onClick={() => handleAddToPlanOne(idx)}
+                            title="Add to this week's meals without saving to your Recipe Book"
+                            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition disabled:cursor-not-allowed ${
+                              savedInfo?.planned
+                                ? "bg-emerald-600 text-white"
+                                : "bg-[#E8F3EE] text-[#1B4332] hover:bg-[#d7ebdf] disabled:opacity-60"
+                            }`}
+                          >
+                            {busyKind === "plan" ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Adding...
+                              </>
+                            ) : savedInfo?.planned ? (
+                              <>
+                                <CalendarCheck className="h-3.5 w-3.5" />
+                                In Plan
+                              </>
+                            ) : (
+                              <>
+                                <CalendarPlus className="h-3.5 w-3.5" />
+                                + This Week
+                              </>
+                            )}
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -577,7 +694,7 @@ export function RecipeGeneratorSheet({
             <button
               type="button"
               disabled={committingAll}
-              onClick={handleSaveAllAndShop}
+              onClick={handleAddAllToPlanAndShop}
               className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#1B4332] px-4 py-3 text-xs font-semibold text-white shadow-xs hover:bg-[#143326] disabled:opacity-50"
             >
               {committingAll ? (
@@ -585,13 +702,21 @@ export function RecipeGeneratorSheet({
                   <Loader2 className="h-4 w-4 animate-spin" />
                   Building your grocery list...
                 </>
+              ) : allAlreadyPlanned ? (
+                <>
+                  View Weekly Plan &amp; Grocery List
+                  <ArrowRight className="h-4 w-4" />
+                </>
               ) : (
                 <>
-                  Save All to Plan &amp; See What to Buy
+                  Add All to This Week &amp; See Grocery List
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
             </button>
+            <p className="mt-1.5 text-center text-[10px] text-stone-400">
+              Adds to your weekly meals only — save keepers to your Recipe Book anytime.
+            </p>
           </div>
         )}
       </div>

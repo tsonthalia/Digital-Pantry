@@ -32,7 +32,7 @@ import { RecipeImportSheet } from "./RecipeImportSheet";
 import { RecipesView } from "./RecipesView";
 import { WeeklyPlanAndShopView } from "./WeeklyPlanAndShopView";
 import { formatCountdown, formatQuantity } from "@/lib/format";
-import { computeWeeklyGroceryList } from "@/lib/grocery-list";
+import { computeWeeklyGroceryList, type PutAwayGroceryDraft } from "@/lib/grocery-list";
 import {
   CATEGORY_LABELS,
   LOCATION_LABELS,
@@ -548,7 +548,7 @@ export function PantryApp({
         throw new Error(data.error || "Failed to save recipe");
       }
       saved = data.recipe;
-      setRecipes((prev) => [saved, ...prev]);
+      upsertBookRecipe(saved);
 
       if (options.addToWeeklyPlan) {
         await handleAddRecipeToWeeklyPlan(saved, saved.servings);
@@ -559,9 +559,43 @@ export function PantryApp({
     }
   }
 
-  async function handleSaveGeneratedDraft(
+  function upsertBookRecipe(recipe: Recipe) {
+    if (!recipe.inBook) return;
+    setRecipes((prev) => {
+      const exists = prev.some((r) => r.id === recipe.id);
+      if (exists) {
+        return prev.map((r) => (r.id === recipe.id ? recipe : r));
+      }
+      return [recipe, ...prev];
+    });
+  }
+
+  async function handleSaveRecipeToBook(recipe: Recipe): Promise<Recipe> {
+    if (recipe.inBook) return recipe;
+    const res = await fetch(`/api/recipes/${recipe.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ inBook: true }),
+    });
+    const data = (await res.json()) as { recipe?: Recipe; error?: string };
+    if (!res.ok || !data.recipe) {
+      throw new Error(data.error || "Failed to save recipe to Recipe Book");
+    }
+    const promoted = data.recipe;
+    upsertBookRecipe(promoted);
+    setWeeklyPlan((prev) =>
+      prev.map((entry) => (entry.recipeId === promoted.id ? { ...entry, recipe: promoted } : entry))
+    );
+    if (selectedRecipe?.id === promoted.id) {
+      setSelectedRecipe(promoted);
+    }
+    showToast(`Saved "${promoted.title}" to Recipe Book`);
+    return promoted;
+  }
+
+  async function createGeneratedRecipeRecord(
     draft: GeneratedRecipeDraft,
-    addToPlan: boolean
+    inBook: boolean
   ): Promise<Recipe> {
     const res = await fetch("/api/recipes", {
       method: "POST",
@@ -578,6 +612,7 @@ export function PantryApp({
         sourceType: "ai_generated",
         sourceUrl: null,
         sourceName: draft.sourceName,
+        inBook,
         notes: draft.whyThisFits,
       }),
     });
@@ -585,29 +620,81 @@ export function PantryApp({
     if (!res.ok || !data.recipe) {
       throw new Error(data.error || "Failed to save generated recipe");
     }
-    const saved = data.recipe;
-    setRecipes((prev) => [saved, ...prev]);
+    return data.recipe;
+  }
 
-    if (addToPlan) {
-      await handleAddRecipeToWeeklyPlan(saved, saved.servings);
-    } else {
-      showToast(`Saved "${saved.title}" to Recipe Book`);
+  async function handleAddGeneratedDraftToPlan(
+    draft: GeneratedRecipeDraft,
+    existingRecipeId?: string
+  ): Promise<Recipe> {
+    if (existingRecipeId) {
+      const existing =
+        recipes.find((r) => r.id === existingRecipeId) ??
+        weeklyPlan.find((w) => w.recipeId === existingRecipeId)?.recipe;
+      if (existing) {
+        await handleAddRecipeToWeeklyPlan(existing, draft.servings || existing.servings);
+        return existing;
+      }
     }
+
+    const created = await createGeneratedRecipeRecord(draft, false);
+    if (created.inBook) {
+      upsertBookRecipe(created);
+    }
+    await handleAddRecipeToWeeklyPlan(created, draft.servings || created.servings);
+    return created;
+  }
+
+  async function handleSaveGeneratedDraftToBook(
+    draft: GeneratedRecipeDraft,
+    existingRecipeId?: string
+  ): Promise<Recipe> {
+    if (existingRecipeId) {
+      const existingPlanRecipe = weeklyPlan.find((w) => w.recipeId === existingRecipeId)?.recipe;
+      if (existingPlanRecipe) {
+        return handleSaveRecipeToBook(existingPlanRecipe);
+      }
+      const res = await fetch(`/api/recipes/${existingRecipeId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inBook: true }),
+      });
+      const data = (await res.json()) as { recipe?: Recipe; error?: string };
+      if (res.ok && data.recipe) {
+        upsertBookRecipe(data.recipe);
+        setWeeklyPlan((prev) =>
+          prev.map((entry) =>
+            entry.recipeId === data.recipe!.id ? { ...entry, recipe: data.recipe! } : entry
+          )
+        );
+        showToast(`Saved "${data.recipe.title}" to Recipe Book`);
+        return data.recipe;
+      }
+    }
+
+    const saved = await createGeneratedRecipeRecord(draft, true);
+    upsertBookRecipe(saved);
+    showToast(`Saved "${saved.title}" to Recipe Book`);
     return saved;
   }
 
   async function handleToggleFavoriteRecipe(recipe: Recipe) {
     const nextFav = !recipe.isFavorite;
-    setRecipes((prev) =>
-      prev.map((r) => (r.id === recipe.id ? { ...r, isFavorite: nextFav } : r))
+    const nextInBook = nextFav ? true : recipe.inBook;
+    const optimistic: Recipe = { ...recipe, isFavorite: nextFav, inBook: nextInBook };
+    if (nextInBook) {
+      upsertBookRecipe(optimistic);
+    }
+    setWeeklyPlan((prev) =>
+      prev.map((entry) => (entry.recipeId === recipe.id ? { ...entry, recipe: optimistic } : entry))
     );
     if (selectedRecipe?.id === recipe.id) {
-      setSelectedRecipe({ ...recipe, isFavorite: nextFav });
+      setSelectedRecipe(optimistic);
     }
     const res = await fetch(`/api/recipes/${recipe.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isFavorite: nextFav }),
+      body: JSON.stringify({ isFavorite: nextFav, ...(nextFav && !recipe.inBook ? { inBook: true } : {}) }),
     });
     if (!res.ok) {
       await refreshData();
@@ -711,6 +798,70 @@ export function PantryApp({
     } else {
       await refreshData();
     }
+  }
+
+  async function handlePutAwayGroceries(selectedDrafts: PutAwayGroceryDraft[]) {
+    const batchItems: AddInventoryInput[] = selectedDrafts
+      .filter((d) => d.name.trim().length > 0)
+      .map((d) => ({
+        name: d.name.trim(),
+        productId: d.productId,
+        quantity: d.quantity > 0 ? d.quantity : 1,
+        unit: d.unit.trim() || "item",
+        location: d.location,
+        category: d.category,
+      }));
+
+    if (batchItems.length === 0) return;
+
+    const batchRes = await fetch("/api/inventory/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: batchItems }),
+    });
+    const batchData = (await batchRes.json().catch(() => ({}))) as {
+      addedCount?: number;
+      error?: string;
+    };
+    if (!batchRes.ok) {
+      throw new Error(batchData.error || "Failed to add groceries to pantry");
+    }
+
+    const putAwayRecipeKeys = new Set(
+      selectedDrafts
+        .filter((d) => d.sourceKind === "recipe" && d.groceryKey)
+        .map((d) => d.groceryKey!.toLowerCase())
+    );
+    const putAwayManualIds = new Set(
+      selectedDrafts
+        .filter((d) => d.sourceKind === "manual" && d.manualItemId)
+        .map((d) => d.manualItemId!)
+    );
+
+    const nextCheckedKeys = groceryState.checkedKeys.filter(
+      (k) => !putAwayRecipeKeys.has(k.toLowerCase())
+    );
+    const nextManualItems = groceryState.manualItems.filter(
+      (m) => !putAwayManualIds.has(m.id)
+    );
+
+    await handleUpdateGroceryState({
+      checkedKeys: nextCheckedKeys,
+      manualItems: nextManualItems,
+    });
+    await refreshData();
+
+    const addedCount = batchData.addedCount ?? batchItems.length;
+    const locationsUsed = Array.from(new Set(batchItems.map((i) => LOCATION_LABELS[i.location!])));
+    const locSummary =
+      locationsUsed.length === 1
+        ? locationsUsed[0]
+        : locationsUsed.length === 2
+        ? `${locationsUsed[0]} & ${locationsUsed[1]}`
+        : "your pantry";
+    showToast(
+      `Added ${addedCount} ${addedCount === 1 ? "item" : "items"} to ${locSummary}`
+    );
   }
 
   const filterTabs: { id: InventoryFilter; label: string; count: number }[] = [
@@ -861,16 +1012,21 @@ export function PantryApp({
             planItems={weeklyPlan}
             recipes={recipes}
             inventory={items}
+            products={products}
             preferences={preferences}
             groceryState={groceryState}
             onOpenGenerate={() => setRecipeGeneratorOpen(true)}
             onOpenPreferences={() => setPreferencesOpen(true)}
             onSelectRecipe={(recipe) => setSelectedRecipe(recipe)}
             onAddRecipeToPlan={(recipe) => handleAddRecipeToWeeklyPlan(recipe)}
+            onSaveRecipeToBook={async (recipe) => {
+              await handleSaveRecipeToBook(recipe);
+            }}
             onUpdatePlanItem={handleUpdateWeeklyPlanItem}
             onRemovePlanItem={handleRemoveWeeklyPlanItem}
             onClearWeek={handleClearWeeklyPlan}
             onUpdateGroceryState={handleUpdateGroceryState}
+            onPutAwayGroceries={handlePutAwayGroceries}
             onNotify={(msg) => showToast(msg)}
           />
         ) : activeTab === "memory" ? (
@@ -1222,6 +1378,9 @@ export function PantryApp({
         onDelete={handleDeleteRecipe}
         onToggleFavorite={handleToggleFavoriteRecipe}
         onAddToWeeklyPlan={handleAddRecipeToWeeklyPlan}
+        onSaveToBook={async (recipe) => {
+          await handleSaveRecipeToBook(recipe);
+        }}
       />
 
       <RecipeImportSheet
@@ -1244,7 +1403,8 @@ export function PantryApp({
         geminiConfigured={geminiConfigured}
         onClose={() => setRecipeGeneratorOpen(false)}
         onOpenPreferences={() => setPreferencesOpen(true)}
-        onSaveDraft={handleSaveGeneratedDraft}
+        onAddDraftToPlan={handleAddGeneratedDraftToPlan}
+        onSaveDraftToBook={handleSaveGeneratedDraftToBook}
         onFinishAndViewGroceryList={() => {
           setActiveTab("plan");
           showToast("Weekly menu & grocery list updated!");
