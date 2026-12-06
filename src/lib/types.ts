@@ -6,11 +6,14 @@ export type ProductCategory =
   | "meat_seafood"
   | "bakery"
   | "pantry_staples"
+  | "spices"
   | "beverages"
   | "condiments"
   | "frozen"
   | "snacks"
   | "other";
+
+export type InventoryFilter = "all" | StorageLocation | "spices" | "expiring";
 
 export type ExpirationSource =
   | "printed"
@@ -159,6 +162,7 @@ export const CATEGORY_LABELS: Record<ProductCategory, string> = {
   meat_seafood: "Meat & Seafood",
   bakery: "Bakery",
   pantry_staples: "Pantry Staples",
+  spices: "Spices & Seasonings",
   beverages: "Beverages",
   condiments: "Condiments & Sauces",
   frozen: "Frozen",
@@ -172,6 +176,7 @@ export const GROCERY_AISLE_ORDER: ProductCategory[] = [
   "meat_seafood",
   "dairy",
   "pantry_staples",
+  "spices",
   "condiments",
   "frozen",
   "beverages",

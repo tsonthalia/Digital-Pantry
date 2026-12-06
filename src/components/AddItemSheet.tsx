@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Loader2, Sparkles, X } from "lucide-react";
 import { formatDurationDays } from "@/lib/format";
-import { inferShelfLifeFromName } from "@/lib/shelf-life";
+import { CATEGORY_FALLBACK_RULES, inferShelfLifeFromName } from "@/lib/shelf-life";
 import {
   CATEGORY_LABELS,
   LOCATION_LABELS,
@@ -16,6 +16,7 @@ import {
 interface AddItemSheetProps {
   open: boolean;
   initialName?: string;
+  defaultCategory?: ProductCategory;
   geminiConfigured?: boolean;
   onClose: () => void;
   onAdded: (input: AddInventoryInput) => Promise<void>;
@@ -31,6 +32,7 @@ function parseOptionalInt(val: string): number | null {
 export function AddItemSheet({
   open,
   initialName = "",
+  defaultCategory,
   geminiConfigured = false,
   onClose,
   onAdded,
@@ -111,8 +113,24 @@ export function AddItemSheet({
     setRulesEdited(false);
     setError(null);
     if (initialName.trim()) {
-      const inferred = inferShelfLifeFromName(initialName);
+      const inferred = inferShelfLifeFromName(initialName, defaultCategory ?? "other");
       applySuggestion(inferred);
+    } else if (defaultCategory) {
+      const defaults = CATEGORY_FALLBACK_RULES[defaultCategory];
+      setActiveSuggestion(null);
+      setLocation(defaults.defaultLocation);
+      setUnit(defaults.defaultUnit);
+      setCategory(defaults.category);
+      setPantryDays(defaults.pantryDays !== null ? String(defaults.pantryDays) : "");
+      setFridgeDays(defaults.fridgeDays !== null ? String(defaults.fridgeDays) : "");
+      setFreezerDays(defaults.freezerDays !== null ? String(defaults.freezerDays) : "");
+      setOpenedPantryDays(
+        defaults.openedPantryDays !== null ? String(defaults.openedPantryDays) : ""
+      );
+      setOpenedFridgeDays(
+        defaults.openedFridgeDays !== null ? String(defaults.openedFridgeDays) : ""
+      );
+      setRefrigerateAfterOpening(defaults.refrigerateAfterOpening);
     } else {
       setActiveSuggestion(null);
       setLocation("fridge");
@@ -124,7 +142,7 @@ export function AddItemSheet({
     if (typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches) {
       requestAnimationFrame(() => nameInputRef.current?.focus());
     }
-  }, [open, initialName]);
+  }, [open, initialName, defaultCategory]);
 
   useEffect(() => {
     if (!open) return;
@@ -163,7 +181,7 @@ export function AddItemSheet({
             );
             setRefrigerateAfterOpening(top.refrigerateAfterOpening);
           } else {
-            const fallback = inferShelfLifeFromName(trimmed);
+            const fallback = inferShelfLifeFromName(trimmed, defaultCategory ?? "other");
             setActiveSuggestion(fallback);
             setLocation(fallback.defaultLocation);
             setUnit(fallback.defaultUnit);
@@ -189,7 +207,7 @@ export function AddItemSheet({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [name, open, rulesEdited, selectedProductId]);
+  }, [name, open, rulesEdited, selectedProductId, defaultCategory]);
 
   if (!open) return null;
 
@@ -239,7 +257,9 @@ export function AddItemSheet({
       <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl sm:pb-5">
         <div className="flex items-center justify-between pb-3">
           <div>
-            <h2 className="text-lg font-bold text-stone-900">Add to Pantry</h2>
+            <h2 className="text-lg font-bold text-stone-900">
+              {defaultCategory === "spices" ? "Add Spice or Seasoning" : "Add to Pantry"}
+            </h2>
             <p className="text-xs text-stone-500">
               Shelf life is auto-inferred or recalled from your pantry memory.
             </p>
@@ -268,7 +288,11 @@ export function AddItemSheet({
                 setName(e.target.value);
                 setSelectedProductId(undefined);
               }}
-              placeholder="e.g. Oat Milk, Chicken Breast, Pasta Sauce"
+              placeholder={
+                defaultCategory === "spices"
+                  ? "e.g. Smoked Paprika, Ground Cumin, Za'atar"
+                  : "e.g. Oat Milk, Chicken Breast, Pasta Sauce"
+              }
               className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/15 focus:outline-none sm:text-sm"
             />
 
@@ -309,26 +333,34 @@ export function AddItemSheet({
                         ? "Gemini shelf-life estimate:"
                         : "Inferred shelf life:"}
                     </span>{" "}
-                    Unopened{" "}
-                    {formatDurationDays(
-                      location === "fridge"
-                        ? activeSuggestion.fridgeDays
-                        : location === "freezer"
-                        ? activeSuggestion.freezerDays
-                        : activeSuggestion.pantryDays
-                    )}{" "}
-                    · Opened{" "}
-                    {formatDurationDays(
-                      location === "pantry" && !activeSuggestion.refrigerateAfterOpening
-                        ? activeSuggestion.openedPantryDays
-                        : activeSuggestion.openedFridgeDays
+                    {activeSuggestion.pantryDays === null &&
+                    activeSuggestion.fridgeDays === null &&
+                    activeSuggestion.freezerDays === null ? (
+                      "No expiration (keeps indefinitely)"
+                    ) : (
+                      <>
+                        Unopened{" "}
+                        {formatDurationDays(
+                          location === "fridge"
+                            ? activeSuggestion.fridgeDays
+                            : location === "freezer"
+                            ? activeSuggestion.freezerDays
+                            : activeSuggestion.pantryDays
+                        )}{" "}
+                        · Opened{" "}
+                        {formatDurationDays(
+                          location === "pantry" && !activeSuggestion.refrigerateAfterOpening
+                            ? activeSuggestion.openedPantryDays
+                            : activeSuggestion.openedFridgeDays
+                        )}
+                        {activeSuggestion.freezerDays
+                          ? ` · Frozen ${formatDurationDays(activeSuggestion.freezerDays)}`
+                          : ""}
+                        {activeSuggestion.refrigerateAfterOpening && location === "pantry"
+                          ? " · Refrigerate after opening"
+                          : ""}
+                      </>
                     )}
-                    {activeSuggestion.freezerDays
-                      ? ` · Frozen ${formatDurationDays(activeSuggestion.freezerDays)}`
-                      : ""}
-                    {activeSuggestion.refrigerateAfterOpening && location === "pantry"
-                      ? " · Refrigerate after opening"
-                      : ""}
                   </div>
                 </div>
                 {geminiConfigured && activeSuggestion.source === "category_fallback" && (

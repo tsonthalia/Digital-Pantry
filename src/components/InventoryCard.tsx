@@ -67,6 +67,11 @@ export function InventoryCard({
               <h3 className="truncate text-[16px] font-semibold text-stone-900">
                 {item.product.name}
               </h3>
+              {item.product.category === "spices" && (
+                <span className="inline-flex items-center rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-800 ring-1 ring-inset ring-orange-200/80">
+                  Spice
+                </span>
+              )}
               {item.isOpened && (
                 <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-inset ring-amber-200/80">
                   Opened

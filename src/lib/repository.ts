@@ -13,6 +13,7 @@ import {
 import { sqliteStore } from "./storage/sqlite-store.ts";
 import type { PantryDataStore } from "./storage/types.ts";
 import {
+  CATEGORY_LABELS,
   DEFAULT_COOKING_PREFERENCES,
   type AddInventoryInput,
   type CommitReceiptItemInput,
@@ -20,6 +21,7 @@ import {
   type CreateRecipeInput,
   type ExpirationSource,
   type GroceryListState,
+  type InventoryFilter,
   type InventoryItem,
   type InventoryItemWithProduct,
   type ManualGroceryItem,
@@ -248,7 +250,7 @@ export function createPantryRepository(store: PantryDataStore) {
   }
 
   async function listInventory(options?: {
-    location?: StorageLocation | "all" | "expiring";
+    location?: InventoryFilter;
     query?: string;
     referenceDate?: string;
   }): Promise<InventoryItemWithProduct[]> {
@@ -278,6 +280,12 @@ export function createPantryRepository(store: PantryDataStore) {
             i.freshnessStatus === "urgent" ||
             i.freshnessStatus === "soon"
         );
+      } else if (options.location === "spices") {
+        items = items.filter((i) => i.product.category === "spices");
+      } else if (options.location === "pantry") {
+        items = items.filter(
+          (i) => i.location === "pantry" && i.product.category !== "spices"
+        );
       } else {
         items = items.filter((i) => i.location === options.location);
       }
@@ -289,6 +297,7 @@ export function createPantryRepository(store: PantryDataStore) {
         const haystack = [
           item.product.name,
           item.product.category,
+          CATEGORY_LABELS[item.product.category] ?? "",
           item.location,
           item.notes ?? "",
           item.product.notes ?? "",
@@ -300,12 +309,16 @@ export function createPantryRepository(store: PantryDataStore) {
       });
     }
 
-    items.sort((a, b) => {
-      const aDays = a.daysUntilExpiration ?? Number.POSITIVE_INFINITY;
-      const bDays = b.daysUntilExpiration ?? Number.POSITIVE_INFINITY;
-      if (aDays !== bDays) return aDays - bDays;
-      return a.product.name.localeCompare(b.product.name);
-    });
+    if (options?.location === "spices") {
+      items.sort((a, b) => a.product.name.localeCompare(b.product.name));
+    } else {
+      items.sort((a, b) => {
+        const aDays = a.daysUntilExpiration ?? Number.POSITIVE_INFINITY;
+        const bDays = b.daysUntilExpiration ?? Number.POSITIVE_INFINITY;
+        if (aDays !== bDays) return aDays - bDays;
+        return a.product.name.localeCompare(b.product.name);
+      });
+    }
 
     return items;
   }
@@ -1341,6 +1354,27 @@ export function createPantryRepository(store: PantryDataStore) {
         unit: "count",
         location: "pantry",
         addedAt: addDays(today, -3),
+      },
+      {
+        name: "Kosher Salt",
+        quantity: 1,
+        unit: "box",
+        location: "pantry",
+        category: "spices",
+      },
+      {
+        name: "Smoked Paprika",
+        quantity: 1,
+        unit: "jar",
+        location: "pantry",
+        category: "spices",
+      },
+      {
+        name: "Ground Cumin",
+        quantity: 1,
+        unit: "jar",
+        location: "pantry",
+        category: "spices",
       },
     ];
 
