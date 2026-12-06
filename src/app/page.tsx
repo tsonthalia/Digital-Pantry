@@ -13,10 +13,22 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  const [initialItems, initialProducts, initialScans] = await Promise.all([
+  const [
+    initialItems,
+    initialProducts,
+    initialScans,
+    initialRecipes,
+    initialPreferences,
+    initialWeeklyPlan,
+    initialGroceryState,
+  ] = await Promise.all([
     ctx.repo.listInventory(),
     ctx.repo.listProducts(),
     ctx.repo.listReceiptScans(10),
+    ctx.repo.listRecipes(),
+    ctx.repo.getCookingPreferences(),
+    ctx.repo.listWeeklyPlan(),
+    ctx.repo.getGroceryListState(),
   ]);
 
   return (
@@ -24,6 +36,10 @@ export default async function HomePage() {
       initialItems={initialItems}
       initialProducts={initialProducts}
       initialScans={initialScans}
+      initialRecipes={initialRecipes}
+      initialPreferences={initialPreferences}
+      initialWeeklyPlan={initialWeeklyPlan}
+      initialGroceryState={initialGroceryState}
       initialGeminiConfigured={isGeminiConfigured()}
       storageMode={ctx.mode}
       authEnabled={isSupabaseAuthConfigured() || isAuthEnabled()}
