@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { FeedbackProvider } from "@/components/FeedbackContext";
+import { FeedbackWidget } from "@/components/FeedbackWidget";
 import { MobileAppGuard } from "@/components/MobileAppGuard";
 import "./globals.css";
 
@@ -37,8 +39,11 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-dvh bg-[#FAF9F6] text-stone-900 antialiased selection:bg-emerald-100">
-        <MobileAppGuard />
-        {children}
+        <FeedbackProvider>
+          <MobileAppGuard />
+          {children}
+          <FeedbackWidget />
+        </FeedbackProvider>
       </body>
     </html>
   );
