@@ -65,6 +65,19 @@ If you already added or scanned items locally in SQLite:
 1. Locally, open **Product Memory → Export JSON**.
 2. On your deployed Vercel app, open **Product Memory → Import JSON** and select that file.
 
+## In-App Feedback → GitHub Issues
+
+Signed-in users see a floating **Feedback** pill that opens a bottom sheet to report bugs, feature ideas, or UX polish with auto-captured page/app state and an optional screenshot.
+
+1. Create a **Fine-grained Personal Access Token** in GitHub (**Settings → Developer settings → Personal access tokens → Fine-grained tokens**):
+   - **Repository access**: Only select this repository.
+   - **Repository permissions**: `Issues` → **Read and write**.
+2. Set environment variables (in `.env.local` and/or Vercel):
+   - `GITHUB_TOKEN` — your fine-grained PAT
+   - `GITHUB_REPO` — `owner/repo` (auto-detected on Vercel from `VERCEL_GIT_REPO_OWNER`/`VERCEL_GIT_REPO_SLUG`)
+   - `GITHUB_FEEDBACK_LABELS` *(optional)* — extra comma-separated labels (in addition to `feedback` + category label)
+3. **Screenshots**: In cloud mode (Supabase configured), attached screenshots are automatically uploaded to a `feedback-screenshots` bucket in Supabase Storage and embedded in the GitHub issue. In local SQLite mode, optionally set `GITHUB_FEEDBACK_ASSETS_BRANCH` (and grant `Contents: Read and write` to the token) if you want local screenshot uploads.
+
 ## Commands
 
 - `npm run dev` — Start local dev server
