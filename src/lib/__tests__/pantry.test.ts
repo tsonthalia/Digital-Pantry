@@ -28,6 +28,8 @@ import {
   verifyPassword,
   verifySessionToken,
 } from "../auth.ts";
+import { formatCountdown } from "../format.ts";
+import { buildStarterSpiceInput, STARTER_SPICE_GROUPS } from "../spices.ts";
 import { normalizeSupabaseUrl } from "../supabase/config.ts";
 
 describe("shelf-life engine", () => {
@@ -99,6 +101,48 @@ describe("shelf-life engine", () => {
 
     assert.equal(thawed.expirationSource, "thawed_rule");
     assert.equal(thawed.effectiveExpirationDate, addDays("2027-01-10", 2));
+  });
+
+  it("infers realistic spice & seasoning shelf lives without colliding with fresh produce", () => {
+    const salt = inferShelfLifeFromName("Kosher Salt");
+    assert.equal(salt.category, "spices");
+    assert.equal(salt.defaultLocation, "pantry");
+    assert.equal(salt.pantryDays, null);
+    assert.equal(salt.openedPantryDays, null);
+
+    const cumin = inferShelfLifeFromName("Ground Cumin");
+    assert.equal(cumin.category, "spices");
+    assert.equal(cumin.defaultUnit, "jar");
+    assert.equal(cumin.pantryDays, 1095);
+    assert.equal(cumin.openedPantryDays, 730);
+    assert.equal(cumin.refrigerateAfterOpening, false);
+
+    const oregano = inferShelfLifeFromName("Dried Oregano");
+    assert.equal(oregano.category, "spices");
+    assert.equal(oregano.pantryDays, 730);
+    assert.equal(oregano.openedPantryDays, 365);
+
+    const peppercorns = inferShelfLifeFromName("Black Peppercorns");
+    assert.equal(peppercorns.category, "spices");
+    assert.equal(peppercorns.pantryDays, 1460);
+
+    // Ensure spice keywords don't hijack fresh produce
+    assert.equal(inferShelfLifeFromName("Garlic Powder").category, "spices");
+    assert.equal(inferShelfLifeFromName("Garlic").category, "produce");
+    assert.equal(inferShelfLifeFromName("Bell Pepper").category, "produce");
+
+    // Ensure every starter spice builds a valid spice input
+    for (const group of STARTER_SPICE_GROUPS) {
+      for (const item of group.items) {
+        const input = buildStarterSpiceInput(item.name, item.unit);
+        assert.equal(input.category, "spices");
+        assert.equal(input.location, "pantry");
+      }
+    }
+
+    assert.equal(formatCountdown(null), "No expiry");
+    assert.equal(formatCountdown(730), "2yr left");
+    assert.equal(formatCountdown(1095), "3yr left");
   });
 });
 
@@ -264,6 +308,72 @@ describe("pantry repository (SQLite mode)", () => {
     assert.equal(restored.length, 1);
     assert.equal(restored[0].product.openedFridgeDays, 8);
     assert.ok(restored[0].product.aliases.includes("TJ ORG OAT BEV"));
+  });
+
+  it("separates spices from regular pantry items and sorts spices A-Z", async () => {
+    await addInventoryItem({
+      name: "Pasta",
+      location: "pantry",
+      addedAt: "2026-12-05",
+    });
+    await addInventoryItem(buildStarterSpiceInput("Smoked Paprika", "jar"));
+    await addInventoryItem(buildStarterSpiceInput("Kosher Salt", "box"));
+    await addInventoryItem(buildStarterSpiceInput("Ground Cumin", "jar"));
+
+    const pantryOnly = await listInventory({ location: "pantry" });
+    assert.deepEqual(
+      pantryOnly.map((i) => i.product.name),
+      ["Pasta"]
+    );
+
+    const spicesOnly = await listInventory({ location: "spices" });
+    assert.deepEqual(
+      spicesOnly.map((i) => i.product.name),
+      ["Ground Cumin", "Kosher Salt", "Smoked Paprika"]
+    );
+
+    const salt = spicesOnly.find((i) => i.product.name === "Kosher Salt")!;
+    assert.equal(salt.effectiveExpirationDate, null);
+    assert.equal(salt.freshnessStatus, "no_date");
+
+    // All items includes spices, and search finds spices by name or category label
+    const all = await listInventory({ location: "all" });
+    assert.equal(all.length, 4);
+    assert.equal((await listInventory({ query: "seasonings" })).length, 3);
+    assert.equal((await listInventory({ query: "cumin" })).length, 1);
+
+    // Receipt parser preserves spices category
+    const parsed = normalizeParsedReceipt(
+      {
+        storeName: "Trader Joe's",
+        purchasedAt: "2026-12-05",
+        items: [
+          {
+            rawLine: "TJ SMOKED PAPRIKA",
+            name: "Smoked Paprika",
+            quantity: 1,
+            unit: "jar",
+            location: "pantry",
+            category: "spices",
+            isFood: true,
+          },
+          {
+            rawLine: "TJ GARAM MASALA",
+            name: "Garam Masala",
+            quantity: 1,
+            unit: "jar",
+            location: "pantry",
+            category: "spices",
+            isFood: true,
+          },
+        ],
+      },
+      await listProducts(),
+      "gemini"
+    );
+    assert.equal(parsed.items[0].category, "spices");
+    assert.equal(parsed.items[1].category, "spices");
+    assert.equal(parsed.items[1].pantryDays, 1095);
   });
 });
 

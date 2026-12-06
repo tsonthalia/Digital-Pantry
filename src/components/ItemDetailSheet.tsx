@@ -19,8 +19,10 @@ import {
 } from "@/lib/format";
 import { computeLocationTransition } from "@/lib/shelf-life";
 import {
+  CATEGORY_LABELS,
   LOCATION_LABELS,
   type InventoryItemWithProduct,
+  type ProductCategory,
   type StorageLocation,
 } from "@/lib/types";
 
@@ -57,6 +59,7 @@ export function ItemDetailSheet({
   const [printedDate, setPrintedDate] = useState("");
   const [effectiveDate, setEffectiveDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [category, setCategory] = useState<ProductCategory>("other");
 
   // Product memory editing
   const [showMemory, setShowMemory] = useState(false);
@@ -77,6 +80,7 @@ export function ItemDetailSheet({
     setPrintedDate(item.printedExpirationDate ?? "");
     setEffectiveDate(item.effectiveExpirationDate ?? "");
     setNotes(item.notes ?? "");
+    setCategory(item.product.category);
 
     setShowMemory(false);
     setPantryDays(item.product.pantryDays !== null ? String(item.product.pantryDays) : "");
@@ -112,20 +116,28 @@ export function ItemDetailSheet({
         itemUpdates.expirationSource = "manual";
       }
 
-      const productUpdates = showMemory
-        ? {
-            pantryDays: parseOptionalInt(pantryDays),
-            fridgeDays: parseOptionalInt(fridgeDays),
-            freezerDays: parseOptionalInt(freezerDays),
-            openedFridgeDays: parseOptionalInt(openedFridgeDays),
-            openedPantryDays: parseOptionalInt(openedPantryDays),
-            refrigerateAfterOpening,
-            aliases: aliasesText
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean),
-          }
-        : undefined;
+      const categoryChanged = category !== item.product.category;
+      const productUpdates =
+        showMemory || categoryChanged
+          ? {
+              ...(categoryChanged ? { category } : {}),
+              ...(showMemory
+                ? {
+                    category,
+                    pantryDays: parseOptionalInt(pantryDays),
+                    fridgeDays: parseOptionalInt(fridgeDays),
+                    freezerDays: parseOptionalInt(freezerDays),
+                    openedFridgeDays: parseOptionalInt(openedFridgeDays),
+                    openedPantryDays: parseOptionalInt(openedPantryDays),
+                    refrigerateAfterOpening,
+                    aliases: aliasesText
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  }
+                : {}),
+            }
+          : undefined;
 
       await onSaveItem(item.id, itemUpdates, productUpdates);
       onClose();
@@ -284,6 +296,21 @@ export function ItemDetailSheet({
                 className="w-full rounded-xl border border-stone-300 px-3 py-2 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-700">Category</label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as ProductCategory)}
+              className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-base focus:border-emerald-700 focus:outline-none sm:text-sm"
+            >
+              {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>

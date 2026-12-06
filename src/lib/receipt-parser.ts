@@ -17,6 +17,7 @@ const VALID_CATEGORIES = new Set<ProductCategory>([
   "meat_seafood",
   "bakery",
   "pantry_staples",
+  "spices",
   "beverages",
   "condiments",
   "frozen",
@@ -246,8 +247,8 @@ Rules:
 3. Preserve the exact raw text from the receipt in "rawLine" so the app can learn store aliases.
 4. Check the user's existing product catalog below. If a line item clearly matches one of these existing products (by name or alias), set "matchedProductId" to that product's "id" and use its canonical name. Otherwise set "matchedProductId" to null.
 5. For non-food household items (like paper towels, dish soap, trash bags), still include them if clearly purchased, but set "isFood": false so the user can leave them unchecked.
-6. Estimate sensible storage location ("pantry", "fridge", or "freezer"), quantity, unit (e.g. "carton", "bag", "jar", "pack", "count", "lb", "bottle", "can", "loaf", "bunch"), category, and shelf-life days (unopened pantry/fridge/freezer and opened pantry/fridge, plus "refrigerateAfterOpening" true for shelf-stable sauces/broths/milks that must go in the fridge once opened).
-7. Use null for shelf-life fields that do not apply (e.g. raw meat has pantryDays: null).
+6. Estimate sensible storage location ("pantry", "fridge", or "freezer"), quantity, unit (e.g. "carton", "bag", "jar", "pack", "count", "lb", "bottle", "can", "loaf", "bunch"), category (use "spices" for dried spices, dried herbs, salts, peppercorns, extracts, and seasoning blends), and shelf-life days (unopened pantry/fridge/freezer and opened pantry/fridge, plus "refrigerateAfterOpening" true for shelf-stable sauces/broths/milks that must go in the fridge once opened).
+7. Use null for shelf-life fields that do not apply (e.g. raw meat has pantryDays: null; salt and baking soda do not expire so pantryDays/openedPantryDays are null).
 8. Extract storeName and purchasedAt (YYYY-MM-DD) if visible on the receipt; otherwise null.
 
 User's existing product catalog:
@@ -277,6 +278,7 @@ ${JSON.stringify(catalogContext)}`;
                 "meat_seafood",
                 "bakery",
                 "pantry_staples",
+                "spices",
                 "beverages",
                 "condiments",
                 "frozen",
@@ -362,7 +364,8 @@ export async function inferShelfLifeWithGemini(itemName: string): Promise<ShelfL
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const prompt = `Estimate realistic USDA-aligned home food storage and shelf-life defaults (in days) for: "${itemName.trim()}".
-Return null for storage locations that are unsafe or unsuitable (e.g. pantryDays: null for fresh meat or milk).
+Use category "spices" for dried spices, dried herbs, salts, peppercorns, and seasoning blends.
+Return null for storage locations that are unsafe or unsuitable (e.g. pantryDays: null for fresh meat or milk), or for items that do not expire (e.g. salt).
 Set refrigerateAfterOpening to true if unopened it sits in the pantry but must be refrigerated after opening.`;
 
   const responseSchema = {
@@ -378,6 +381,7 @@ Set refrigerateAfterOpening to true if unopened it sits in the pantry but must b
           "meat_seafood",
           "bakery",
           "pantry_staples",
+          "spices",
           "beverages",
           "condiments",
           "frozen",
