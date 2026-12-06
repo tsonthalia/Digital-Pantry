@@ -12,17 +12,22 @@ export async function POST(request: NextRequest) {
 
     const body = (await request.json().catch(() => ({}))) as RecipeGenerationRequest;
 
-    const [preferences, inventory, existingRecipes] = await Promise.all([
+    const [preferences, inventory, existingRecipes, weeklyPlan] = await Promise.all([
       ctx.repo.getCookingPreferences(),
       ctx.repo.listInventory(),
-      ctx.repo.listRecipes(),
+      ctx.repo.listRecipes({ includePlanOnly: true }),
+      ctx.repo.listWeeklyPlan(),
     ]);
+
+    const seenRecipeMap = new Map<string, (typeof existingRecipes)[number]>();
+    for (const r of existingRecipes) seenRecipeMap.set(r.id, r);
+    for (const entry of weeklyPlan) seenRecipeMap.set(entry.recipe.id, entry.recipe);
 
     const result = await generatePersonalizedRecipes({
       request: body,
       preferences,
       inventory,
-      existingRecipes,
+      existingRecipes: Array.from(seenRecipeMap.values()),
     });
 
     return NextResponse.json(result);

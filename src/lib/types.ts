@@ -212,6 +212,7 @@ export interface Recipe {
   sourceUrl: string | null;
   sourceName: string | null;
   isFavorite: boolean;
+  inBook: boolean;
   notes: string | null;
   createdAt: string;
   updatedAt: string;
@@ -230,6 +231,7 @@ export interface CreateRecipeInput {
   sourceUrl?: string | null;
   sourceName?: string | null;
   isFavorite?: boolean;
+  inBook?: boolean;
   notes?: string | null;
 }
 

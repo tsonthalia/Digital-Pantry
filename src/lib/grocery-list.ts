@@ -5,6 +5,7 @@ import {
   type GroceryListState,
   type InventoryItemWithProduct,
   type ManualGroceryItem,
+  type Product,
   type ProductCategory,
   type Recipe,
   type RecipeIngredient,
@@ -33,6 +34,8 @@ export interface GroceryListItem {
   name: string;
   category: ProductCategory;
   amountSummary: string;
+  primaryQuantity: number | null;
+  primaryUnit: string | null;
   optional: boolean;
   isStaple: boolean;
   sources: GroceryRecipeSource[];
@@ -41,6 +44,22 @@ export interface GroceryListItem {
   checked: boolean;
   markedAlreadyHave: boolean;
   status: "need_to_buy" | "in_pantry";
+}
+
+export interface PutAwayGroceryDraft {
+  draftId: string;
+  sourceKind: "recipe" | "manual";
+  groceryKey?: string;
+  manualItemId?: string;
+  name: string;
+  productId?: string;
+  quantity: number;
+  unit: string;
+  location: StorageLocation;
+  category: ProductCategory;
+  recipeAmountHint: string | null;
+  matchedFromCatalog: boolean;
+  selected: boolean;
 }
 
 export interface ComputedGroceryList {
@@ -607,11 +626,18 @@ export function computeWeeklyGroceryList(params: {
     const status: "need_to_buy" | "in_pantry" =
       hasActiveInPantry || markedAlreadyHave ? "in_pantry" : "need_to_buy";
 
+    const unitEntries = Array.from(entry.unitTotals.entries());
+    const primaryEntry = unitEntries.length === 1 ? unitEntries[0] : null;
+    const primaryQuantity = primaryEntry ? Number(primaryEntry[1].toFixed(2)) : null;
+    const primaryUnit = primaryEntry && primaryEntry[0] ? primaryEntry[0] : null;
+
     const item: GroceryListItem = {
       key: entry.key,
       name: entry.displayName,
       category: entry.category,
       amountSummary: summarizeAmounts(entry),
+      primaryQuantity,
+      primaryUnit,
       optional: entry.optional,
       isStaple: isBasicStaple(entry.key),
       sources: entry.sources,
@@ -693,4 +719,138 @@ export function formatGroceryListAsText(
   }
 
   return lines.join("\n").trim();
+}
+
+const PURCHASABLE_UNITS = new Set([
+  "lb",
+  "oz",
+  "bag",
+  "can",
+  "jar",
+  "box",
+  "pack",
+  "package",
+  "carton",
+  "bottle",
+  "bunch",
+  "head",
+  "fillet",
+  "piece",
+  "loaf",
+  "container",
+  "tub",
+  "dozen",
+  "count",
+  "item",
+  "block",
+]);
+
+const FRACTIONAL_PURCHASE_UNITS = new Set(["lb", "oz"]);
+
+function findMatchingCatalogProductForGrocery(
+  name: string,
+  products: Product[]
+): Product | null {
+  const norm = normalizeName(name);
+  if (!norm) return null;
+
+  for (const product of products) {
+    if (product.normalizedName === norm) return product;
+    if (product.aliases.some((a) => normalizeName(a) === norm)) return product;
+  }
+
+  const key = canonicalizeIngredientName(name);
+  if (!key) return null;
+
+  for (const product of products) {
+    if (
+      namesMatchIngredient(key, product.name) ||
+      product.aliases.some((a) => namesMatchIngredient(key, a))
+    ) {
+      return product;
+    }
+  }
+
+  return null;
+}
+
+export function buildPutAwayDraftsFromCheckedGroceries(params: {
+  groceryList: ComputedGroceryList;
+  products: Product[];
+}): PutAwayGroceryDraft[] {
+  const drafts: PutAwayGroceryDraft[] = [];
+
+  for (const item of params.groceryList.needToBuy) {
+    if (!item.checked) continue;
+    const matched = findMatchingCatalogProductForGrocery(item.name, params.products);
+    const inferred = inferShelfLifeFromName(item.name, item.category);
+    const defaultUnit = matched?.defaultUnit || inferred.defaultUnit || "item";
+    const defaultLocation = matched?.defaultLocation || inferred.defaultLocation;
+    const category = matched?.category || item.category || inferred.category;
+
+    let quantity = 1;
+    let unit = defaultUnit;
+    let recipeAmountHint: string | null =
+      item.amountSummary && item.amountSummary !== "As needed" && item.amountSummary !== "Optional"
+        ? item.amountSummary
+        : null;
+
+    const normalizedUnit = normalizeUnit(item.primaryUnit);
+    if (
+      item.primaryQuantity !== null &&
+      item.primaryQuantity > 0 &&
+      normalizedUnit &&
+      PURCHASABLE_UNITS.has(normalizedUnit)
+    ) {
+      unit = normalizedUnit;
+      quantity = FRACTIONAL_PURCHASE_UNITS.has(normalizedUnit)
+        ? Number(item.primaryQuantity.toFixed(2))
+        : Math.max(1, Math.ceil(item.primaryQuantity));
+      // No need to repeat hint when it already matches the chosen quantity/unit
+      if (Math.abs(quantity - item.primaryQuantity) < 0.01) {
+        recipeAmountHint = null;
+      }
+    }
+
+    drafts.push({
+      draftId: `recipe:${item.key}`,
+      sourceKind: "recipe",
+      groceryKey: item.key,
+      name: matched?.name || item.name,
+      productId: matched?.id,
+      quantity,
+      unit,
+      location: defaultLocation,
+      category,
+      recipeAmountHint,
+      matchedFromCatalog: Boolean(matched),
+      selected: true,
+    });
+  }
+
+  for (const manual of params.groceryList.manualItems) {
+    if (!manual.checked) continue;
+    const matched = findMatchingCatalogProductForGrocery(manual.name, params.products);
+    const inferred = inferShelfLifeFromName(manual.name, manual.category);
+
+    drafts.push({
+      draftId: `manual:${manual.id}`,
+      sourceKind: "manual",
+      manualItemId: manual.id,
+      name: matched?.name || manual.name,
+      productId: matched?.id,
+      quantity:
+        manual.quantity !== null && Number.isFinite(manual.quantity) && manual.quantity > 0
+          ? Number(manual.quantity.toFixed(2))
+          : 1,
+      unit: manual.unit?.trim() || matched?.defaultUnit || inferred.defaultUnit || "item",
+      location: matched?.defaultLocation || inferred.defaultLocation,
+      category: matched?.category || manual.category || inferred.category,
+      recipeAmountHint: null,
+      matchedFromCatalog: Boolean(matched),
+      selected: true,
+    });
+  }
+
+  return drafts;
 }

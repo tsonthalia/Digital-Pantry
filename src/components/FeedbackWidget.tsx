@@ -180,6 +180,7 @@ export function FeedbackWidget() {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !submitting) {
+        e.stopPropagation();
         setOpen(false);
       }
     };
@@ -325,13 +326,13 @@ export function FeedbackWidget() {
 
   return (
     <>
-      {/* Subtle floating pill trigger */}
+      {/* Subtle floating pill trigger — stays above bottom sheets & modals */}
       {!open && (
         <button
           type="button"
           onClick={() => void handleOpen()}
           aria-label="Send feedback"
-          className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30 inline-flex items-center gap-1.5 rounded-full border border-stone-200/90 bg-white/95 px-3 py-2 text-xs font-semibold text-stone-700 shadow-md shadow-stone-900/5 backdrop-blur-md transition hover:border-emerald-300 hover:bg-emerald-50/95 hover:text-[#1B4332] active:scale-95"
+          className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[60] inline-flex items-center gap-1.5 rounded-full border border-stone-200/90 bg-white/95 px-3 py-2 text-xs font-semibold text-stone-700 shadow-md shadow-stone-900/10 backdrop-blur-md transition hover:border-emerald-300 hover:bg-emerald-50/95 hover:text-[#1B4332] active:scale-95"
         >
           <MessageSquarePlus className="h-3.5 w-3.5 text-[#1B4332]" />
           <span>Feedback</span>
@@ -341,7 +342,7 @@ export function FeedbackWidget() {
       {/* Feedback Bottom Sheet / Modal */}
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-stone-950/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-stone-950/45 backdrop-blur-[2px] sm:items-center sm:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget && !submitting) {
               setOpen(false);

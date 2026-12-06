@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  BookmarkPlus,
   CalendarCheck,
   CalendarPlus,
   Check,
@@ -32,6 +33,7 @@ interface RecipeDetailSheetProps {
   onDelete: (id: string) => Promise<void>;
   onToggleFavorite: (recipe: Recipe) => Promise<void>;
   onAddToWeeklyPlan: (recipe: Recipe, servings: number) => Promise<void>;
+  onSaveToBook?: (recipe: Recipe) => Promise<void>;
 }
 
 export function RecipeDetailSheet({
@@ -43,6 +45,7 @@ export function RecipeDetailSheet({
   onDelete,
   onToggleFavorite,
   onAddToWeeklyPlan,
+  onSaveToBook,
 }: RecipeDetailSheetProps) {
   const [targetServings, setTargetServings] = useState(2);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
@@ -176,6 +179,33 @@ export function RecipeDetailSheet({
 
         {/* Scrollable Content */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {!recipe.inBook && onSaveToBook && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-emerald-950">This week only</p>
+                <p className="text-[11px] text-emerald-800/85">
+                  Enjoyed it? Save it to keep in your Recipe Book.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await onSaveToBook(recipe);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#1B4332] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#143326] disabled:opacity-50"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" />
+                Save to Book
+              </button>
+            </div>
+          )}
+
           {recipe.description && (
             <p className="text-sm leading-relaxed text-stone-600">{recipe.description}</p>
           )}

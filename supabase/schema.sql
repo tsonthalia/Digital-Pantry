@@ -285,6 +285,7 @@ CREATE TABLE IF NOT EXISTS public.recipes (
   source_url TEXT,
   source_name TEXT,
   is_favorite BOOLEAN NOT NULL DEFAULT FALSE,
+  in_recipe_book BOOLEAN NOT NULL DEFAULT TRUE,
   notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -292,6 +293,7 @@ CREATE TABLE IF NOT EXISTS public.recipes (
 
 CREATE INDEX IF NOT EXISTS idx_recipes_pantry ON public.recipes(pantry_id);
 CREATE INDEX IF NOT EXISTS idx_recipes_pantry_updated ON public.recipes(pantry_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_recipes_pantry_book_updated ON public.recipes(pantry_id, in_recipe_book, updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.cooking_preferences (
   pantry_id UUID PRIMARY KEY REFERENCES public.pantries(id) ON DELETE CASCADE,
