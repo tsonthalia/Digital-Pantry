@@ -15,8 +15,11 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/unlock",
   "/api/auth/logout",
   "/manifest.webmanifest",
-  "/icon.svg",
   "/favicon.ico",
+  "/favicon-32x32.png",
+  "/apple-touch-icon.png",
+  "/icon-192.png",
+  "/icon-512.png",
 ]);
 
 export async function middleware(request: NextRequest) {
