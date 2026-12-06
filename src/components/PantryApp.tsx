@@ -7,31 +7,48 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  ChefHat,
   Package,
   Plus,
   RefreshCw,
   Search,
+  ShoppingCart,
   Sparkles,
   X,
 } from "lucide-react";
 import { AddItemSheet } from "./AddItemSheet";
+import { CookingPreferencesSheet } from "./CookingPreferencesSheet";
 import { InventoryCard } from "./InventoryCard";
 import { ItemDetailSheet } from "./ItemDetailSheet";
 import { ProductCatalogView } from "./ProductCatalogView";
 import { PullToRefreshIndicator, usePullToRefresh } from "./PullToRefresh";
 import { ReceiptScannerSheet } from "./ReceiptScannerSheet";
+import { RecipeDetailSheet } from "./RecipeDetailSheet";
+import { RecipeGeneratorSheet } from "./RecipeGeneratorSheet";
+import { RecipeImportSheet } from "./RecipeImportSheet";
+import { RecipesView } from "./RecipesView";
+import { WeeklyPlanAndShopView } from "./WeeklyPlanAndShopView";
 import { formatCountdown, formatQuantity } from "@/lib/format";
+import { computeWeeklyGroceryList } from "@/lib/grocery-list";
 import {
   LOCATION_LABELS,
   type AddInventoryInput,
+  type CookingPreferences,
+  type CreateRecipeInput,
+  type GeneratedRecipeDraft,
+  type GroceryListState,
   type InventoryItemWithProduct,
   type Product,
   type ReceiptScanRecord,
+  type Recipe,
   type StorageLocation,
+  type UpdateCookingPreferencesInput,
+  type UpdateGroceryListStateInput,
+  type WeeklyPlanItemWithRecipe,
 } from "@/lib/types";
 
 type LocationFilter = "all" | StorageLocation | "expiring";
-type ActiveTab = "inventory" | "memory";
+type ActiveTab = "inventory" | "recipes" | "plan" | "memory";
 
 interface Counts {
   all: number;
@@ -50,6 +67,10 @@ interface PantryAppProps {
   initialItems: InventoryItemWithProduct[];
   initialProducts: Product[];
   initialScans: ReceiptScanRecord[];
+  initialRecipes: Recipe[];
+  initialPreferences: CookingPreferences;
+  initialWeeklyPlan: WeeklyPlanItemWithRecipe[];
+  initialGroceryState: GroceryListState;
   initialGeminiConfigured: boolean;
   storageMode: "supabase" | "sqlite";
   authEnabled: boolean;
@@ -60,6 +81,10 @@ export function PantryApp({
   initialItems,
   initialProducts,
   initialScans,
+  initialRecipes,
+  initialPreferences,
+  initialWeeklyPlan,
+  initialGroceryState,
   initialGeminiConfigured,
   storageMode,
   authEnabled,
@@ -69,6 +94,10 @@ export function PantryApp({
   const [items, setItems] = useState<InventoryItemWithProduct[]>(initialItems);
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [recentScans, setRecentScans] = useState<ReceiptScanRecord[]>(initialScans);
+  const [recipes, setRecipes] = useState<Recipe[]>(initialRecipes);
+  const [preferences, setPreferences] = useState<CookingPreferences>(initialPreferences);
+  const [weeklyPlan, setWeeklyPlan] = useState<WeeklyPlanItemWithRecipe[]>(initialWeeklyPlan);
+  const [groceryState, setGroceryState] = useState<GroceryListState>(initialGroceryState);
   const [geminiConfigured, setGeminiConfigured] = useState(initialGeminiConfigured);
   const [activeTab, setActiveTab] = useState<ActiveTab>("inventory");
   const [filter, setFilter] = useState<LocationFilter>("all");
@@ -78,6 +107,15 @@ export function PantryApp({
   const [receiptSheetOpen, setReceiptSheetOpen] = useState(false);
   const [addInitialName, setAddInitialName] = useState("");
   const [selectedItem, setSelectedItem] = useState<InventoryItemWithProduct | null>(null);
+
+  // Recipe & Planning modal states
+  const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
+  const [recipeImportOpen, setRecipeImportOpen] = useState(false);
+  const [recipeImportMode, setRecipeImportMode] = useState<"url" | "text" | "manual">("url");
+  const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
+  const [recipeGeneratorOpen, setRecipeGeneratorOpen] = useState(false);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
+
   const [seeding, setSeeding] = useState(false);
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -94,13 +132,21 @@ export function PantryApp({
   }, [toast]);
 
   const refreshData = useCallback(async () => {
-    const [invRes, prodRes, scanRes] = await Promise.all([
+    const [invRes, prodRes, scanRes, recRes, prefRes, planRes] = await Promise.all([
       fetch("/api/inventory", { cache: "no-store" }),
       fetch("/api/products", { cache: "no-store" }),
       fetch("/api/receipts/scan", { cache: "no-store" }),
+      fetch("/api/recipes", { cache: "no-store" }),
+      fetch("/api/preferences", { cache: "no-store" }),
+      fetch("/api/weekly-plan", { cache: "no-store" }),
     ]);
 
-    if (invRes.status === 401 || prodRes.status === 401 || scanRes.status === 401) {
+    if (
+      invRes.status === 401 ||
+      prodRes.status === 401 ||
+      scanRes.status === 401 ||
+      recRes.status === 401
+    ) {
       window.location.reload();
       return;
     }
@@ -124,6 +170,22 @@ export function PantryApp({
       };
       setGeminiConfigured(scanData.geminiConfigured);
       setRecentScans(scanData.recentScans ?? []);
+    }
+    if (recRes.ok) {
+      const recData = (await recRes.json()) as { recipes: Recipe[] };
+      setRecipes(recData.recipes ?? []);
+    }
+    if (prefRes.ok) {
+      const prefData = (await prefRes.json()) as { preferences: CookingPreferences };
+      if (prefData.preferences) setPreferences(prefData.preferences);
+    }
+    if (planRes.ok) {
+      const planData = (await planRes.json()) as {
+        items: WeeklyPlanItemWithRecipe[];
+        groceryState: GroceryListState;
+      };
+      setWeeklyPlan(planData.items ?? []);
+      if (planData.groceryState) setGroceryState(planData.groceryState);
     }
   }, []);
 
@@ -152,7 +214,14 @@ export function PantryApp({
     }
   }, [manualRefreshing, refreshData, router, showToast]);
 
-  const anySheetOpen = addSheetOpen || receiptSheetOpen || selectedItem !== null;
+  const anySheetOpen =
+    addSheetOpen ||
+    receiptSheetOpen ||
+    selectedItem !== null ||
+    selectedRecipe !== null ||
+    recipeImportOpen ||
+    recipeGeneratorOpen ||
+    preferencesOpen;
 
   const pullToRefresh = usePullToRefresh({
     onRefresh: handlePullRefresh,
@@ -372,6 +441,223 @@ export function PantryApp({
     setAddSheetOpen(true);
   }
 
+  // --- Recipe, Preferences & Weekly Plan Handlers ---
+
+  const allRecipeCategories = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of recipes) {
+      for (const c of r.categories) set.add(c);
+    }
+    return Array.from(set).sort();
+  }, [recipes]);
+
+  const remainingGroceryCount = useMemo(() => {
+    const computed = computeWeeklyGroceryList({
+      planItems: weeklyPlan,
+      inventory: items,
+      groceryState,
+    });
+    return Math.max(0, computed.summary.needToBuyCount - computed.summary.checkedCount);
+  }, [weeklyPlan, items, groceryState]);
+
+  async function handleSaveRecipe(
+    input: CreateRecipeInput,
+    options: { editingId?: string; addToWeeklyPlan: boolean }
+  ) {
+    let saved: Recipe;
+    if (options.editingId) {
+      const res = await fetch(`/api/recipes/${options.editingId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const data = (await res.json()) as { recipe?: Recipe; error?: string };
+      if (!res.ok || !data.recipe) {
+        throw new Error(data.error || "Failed to update recipe");
+      }
+      saved = data.recipe;
+      setRecipes((prev) => prev.map((r) => (r.id === saved.id ? saved : r)));
+      if (selectedRecipe?.id === saved.id) setSelectedRecipe(saved);
+      setWeeklyPlan((prev) =>
+        prev.map((entry) => (entry.recipeId === saved.id ? { ...entry, recipe: saved } : entry))
+      );
+      showToast(`Updated "${saved.title}"`);
+    } else {
+      const res = await fetch("/api/recipes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const data = (await res.json()) as { recipe?: Recipe; error?: string };
+      if (!res.ok || !data.recipe) {
+        throw new Error(data.error || "Failed to save recipe");
+      }
+      saved = data.recipe;
+      setRecipes((prev) => [saved, ...prev]);
+
+      if (options.addToWeeklyPlan) {
+        await handleAddRecipeToWeeklyPlan(saved, saved.servings);
+        showToast(`Saved "${saved.title}" & added to This Week`);
+      } else {
+        showToast(`Saved "${saved.title}" to Recipe Book`);
+      }
+    }
+  }
+
+  async function handleSaveGeneratedDraft(
+    draft: GeneratedRecipeDraft,
+    addToPlan: boolean
+  ): Promise<Recipe> {
+    const res = await fetch("/api/recipes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: draft.title,
+        description: draft.description,
+        categories: draft.categories,
+        servings: draft.servings,
+        prepMinutes: draft.prepMinutes,
+        cookMinutes: draft.cookMinutes,
+        ingredients: draft.ingredients,
+        instructions: draft.instructions,
+        sourceType: "ai_generated",
+        sourceUrl: null,
+        sourceName: draft.sourceName,
+        notes: draft.whyThisFits,
+      }),
+    });
+    const data = (await res.json()) as { recipe?: Recipe; error?: string };
+    if (!res.ok || !data.recipe) {
+      throw new Error(data.error || "Failed to save generated recipe");
+    }
+    const saved = data.recipe;
+    setRecipes((prev) => [saved, ...prev]);
+
+    if (addToPlan) {
+      await handleAddRecipeToWeeklyPlan(saved, saved.servings);
+    } else {
+      showToast(`Saved "${saved.title}" to Recipe Book`);
+    }
+    return saved;
+  }
+
+  async function handleToggleFavoriteRecipe(recipe: Recipe) {
+    const nextFav = !recipe.isFavorite;
+    setRecipes((prev) =>
+      prev.map((r) => (r.id === recipe.id ? { ...r, isFavorite: nextFav } : r))
+    );
+    if (selectedRecipe?.id === recipe.id) {
+      setSelectedRecipe({ ...recipe, isFavorite: nextFav });
+    }
+    const res = await fetch(`/api/recipes/${recipe.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isFavorite: nextFav }),
+    });
+    if (!res.ok) {
+      await refreshData();
+    }
+  }
+
+  async function handleDeleteRecipe(id: string) {
+    const res = await fetch(`/api/recipes/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setRecipes((prev) => prev.filter((r) => r.id !== id));
+      setWeeklyPlan((prev) => prev.filter((entry) => entry.recipeId !== id));
+      showToast("Recipe deleted");
+    }
+  }
+
+  async function handleSavePreferences(updates: UpdateCookingPreferencesInput) {
+    const res = await fetch("/api/preferences", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+    const data = (await res.json()) as { preferences?: CookingPreferences; error?: string };
+    if (res.ok && data.preferences) {
+      setPreferences(data.preferences);
+      showToast("Cooking profile saved");
+    }
+  }
+
+  async function handleAddRecipeToWeeklyPlan(recipe: Recipe, servings?: number) {
+    const res = await fetch("/api/weekly-plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recipeId: recipe.id,
+        servings: servings ?? recipe.servings ?? preferences.defaultServingsPerRecipe ?? 2,
+      }),
+    });
+    const data = (await res.json()) as { item?: WeeklyPlanItemWithRecipe };
+    if (res.ok && data.item) {
+      setWeeklyPlan((prev) => [...prev, data.item!]);
+      showToast(`Added "${recipe.title}" to This Week`);
+    }
+  }
+
+  async function handleUpdateWeeklyPlanItem(
+    id: string,
+    updates: Partial<{ servings: number; cooked: boolean; label: string | null }>
+  ) {
+    setWeeklyPlan((prev) =>
+      prev.map((entry) => (entry.id === id ? { ...entry, ...updates } : entry))
+    );
+    const res = await fetch(`/api/weekly-plan/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+    if (!res.ok) {
+      await refreshData();
+    }
+  }
+
+  async function handleRemoveWeeklyPlanItem(id: string) {
+    setWeeklyPlan((prev) => prev.filter((entry) => entry.id !== id));
+    const res = await fetch(`/api/weekly-plan/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      await refreshData();
+    }
+  }
+
+  async function handleClearWeeklyPlan() {
+    const res = await fetch("/api/weekly-plan", { method: "DELETE" });
+    if (res.ok) {
+      setWeeklyPlan([]);
+      setGroceryState((prev) => ({
+        ...prev,
+        checkedKeys: [],
+        alreadyHaveKeys: [],
+        manualItems: prev.manualItems.filter((m) => !m.checked),
+      }));
+      showToast("Cleared weekly plan for a fresh week");
+    }
+  }
+
+  async function handleUpdateGroceryState(updates: UpdateGroceryListStateInput) {
+    setGroceryState((prev) => ({
+      ...prev,
+      checkedKeys: updates.checkedKeys ?? prev.checkedKeys,
+      alreadyHaveKeys: updates.alreadyHaveKeys ?? prev.alreadyHaveKeys,
+      manualItems: updates.manualItems ?? prev.manualItems,
+      updatedAt: new Date().toISOString(),
+    }));
+
+    const res = await fetch("/api/grocery-list", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { groceryState?: GroceryListState };
+      if (data.groceryState) setGroceryState(data.groceryState);
+    } else {
+      await refreshData();
+    }
+  }
+
   const filterTabs: { id: LocationFilter; label: string; count: number }[] = [
     { id: "all", label: "All", count: counts.all },
     { id: "expiring", label: "Expiring", count: counts.expiring },
@@ -498,7 +784,40 @@ export function PantryApp({
 
       {/* Main Content */}
       <main className="flex-1 px-4 pt-3">
-        {activeTab === "memory" ? (
+        {activeTab === "recipes" ? (
+          <RecipesView
+            recipes={recipes}
+            inventory={items}
+            weeklyPlan={weeklyPlan}
+            preferences={preferences}
+            onSelectRecipe={(recipe) => setSelectedRecipe(recipe)}
+            onOpenImport={(mode = "url") => {
+              setEditingRecipe(null);
+              setRecipeImportMode(mode);
+              setRecipeImportOpen(true);
+            }}
+            onOpenGenerate={() => setRecipeGeneratorOpen(true)}
+            onToggleFavorite={handleToggleFavoriteRecipe}
+            onAddToWeeklyPlan={(recipe) => handleAddRecipeToWeeklyPlan(recipe)}
+          />
+        ) : activeTab === "plan" ? (
+          <WeeklyPlanAndShopView
+            planItems={weeklyPlan}
+            recipes={recipes}
+            inventory={items}
+            preferences={preferences}
+            groceryState={groceryState}
+            onOpenGenerate={() => setRecipeGeneratorOpen(true)}
+            onOpenPreferences={() => setPreferencesOpen(true)}
+            onSelectRecipe={(recipe) => setSelectedRecipe(recipe)}
+            onAddRecipeToPlan={(recipe) => handleAddRecipeToWeeklyPlan(recipe)}
+            onUpdatePlanItem={handleUpdateWeeklyPlanItem}
+            onRemovePlanItem={handleRemoveWeeklyPlanItem}
+            onClearWeek={handleClearWeeklyPlan}
+            onUpdateGroceryState={handleUpdateGroceryState}
+            onNotify={(msg) => showToast(msg)}
+          />
+        ) : activeTab === "memory" ? (
           <ProductCatalogView
             products={products}
             recentScans={recentScans}
@@ -508,10 +827,14 @@ export function PantryApp({
             userEmail={userEmail}
             onQuickAddProduct={(productName) => openAddModal(productName)}
             onOpenReceiptScanner={() => setReceiptSheetOpen(true)}
-            onImported={async ({ productsImported, itemsImported }) => {
+            onImported={async ({ productsImported, itemsImported, recipesImported }) => {
               await refreshData();
+              const recipePart =
+                recipesImported && recipesImported > 0
+                  ? `, ${recipesImported} ${recipesImported === 1 ? "recipe" : "recipes"}`
+                  : "";
               showToast(
-                `Imported ${itemsImported} ${itemsImported === 1 ? "item" : "items"} & ${productsImported} new products`
+                `Imported ${itemsImported} ${itemsImported === 1 ? "item" : "items"}, ${productsImported} products${recipePart}`
               );
             }}
           />
@@ -666,9 +989,9 @@ export function PantryApp({
         </div>
       )}
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* Mobile Bottom Tab Bar (4 tabs) */}
       <nav className="fixed right-0 bottom-0 left-0 z-30 border-t border-stone-200/80 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
-        <div className="mx-auto grid max-w-xl grid-cols-2 px-4 py-2">
+        <div className="mx-auto grid max-w-xl grid-cols-4 px-2 py-2">
           <button
             type="button"
             onClick={() => setActiveTab("inventory")}
@@ -679,6 +1002,36 @@ export function PantryApp({
             <Package className="h-5 w-5" />
             <span>Pantry</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("recipes")}
+            className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+              activeTab === "recipes" ? "text-[#1B4332]" : "text-stone-400 hover:text-stone-600"
+            }`}
+          >
+            <ChefHat className="h-5 w-5" />
+            <span>Recipes</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("plan")}
+            className={`relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+              activeTab === "plan" ? "text-[#1B4332]" : "text-stone-400 hover:text-stone-600"
+            }`}
+          >
+            <div className="relative">
+              <ShoppingCart className="h-5 w-5" />
+              {remainingGroceryCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-[#1B4332] px-1 text-[9px] font-bold text-white">
+                  {remainingGroceryCount > 99 ? "99+" : remainingGroceryCount}
+                </span>
+              )}
+            </div>
+            <span>Plan &amp; Shop</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab("memory")}
@@ -687,7 +1040,7 @@ export function PantryApp({
             }`}
           >
             <BookOpen className="h-5 w-5" />
-            <span>Product Memory</span>
+            <span>Memory</span>
           </button>
         </div>
       </nav>
@@ -723,6 +1076,59 @@ export function PantryApp({
         onMarkOpened={handleMarkOpened}
         onMoveLocation={handleMoveLocation}
         onDelete={handleDelete}
+      />
+
+      <RecipeDetailSheet
+        recipe={selectedRecipe}
+        inventory={items}
+        isPlanned={
+          selectedRecipe !== null &&
+          weeklyPlan.some((entry) => entry.recipeId === selectedRecipe.id)
+        }
+        onClose={() => setSelectedRecipe(null)}
+        onEdit={(recipe) => {
+          setSelectedRecipe(null);
+          setEditingRecipe(recipe);
+          setRecipeImportMode("manual");
+          setRecipeImportOpen(true);
+        }}
+        onDelete={handleDeleteRecipe}
+        onToggleFavorite={handleToggleFavoriteRecipe}
+        onAddToWeeklyPlan={handleAddRecipeToWeeklyPlan}
+      />
+
+      <RecipeImportSheet
+        open={recipeImportOpen}
+        initialMode={recipeImportMode}
+        editingRecipe={editingRecipe}
+        existingCategories={allRecipeCategories}
+        preferredStores={preferences.preferredStores}
+        onClose={() => {
+          setRecipeImportOpen(false);
+          setEditingRecipe(null);
+        }}
+        onSave={handleSaveRecipe}
+      />
+
+      <RecipeGeneratorSheet
+        open={recipeGeneratorOpen}
+        preferences={preferences}
+        inventory={items}
+        geminiConfigured={geminiConfigured}
+        onClose={() => setRecipeGeneratorOpen(false)}
+        onOpenPreferences={() => setPreferencesOpen(true)}
+        onSaveDraft={handleSaveGeneratedDraft}
+        onFinishAndViewGroceryList={() => {
+          setActiveTab("plan");
+          showToast("Weekly menu & grocery list updated!");
+        }}
+      />
+
+      <CookingPreferencesSheet
+        open={preferencesOpen}
+        preferences={preferences}
+        onClose={() => setPreferencesOpen(false)}
+        onSave={handleSavePreferences}
       />
     </div>
   );

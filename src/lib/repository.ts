@@ -12,19 +12,107 @@ import {
 } from "./shelf-life.ts";
 import { sqliteStore } from "./storage/sqlite-store.ts";
 import type { PantryDataStore } from "./storage/types.ts";
-import type {
-  AddInventoryInput,
-  CommitReceiptItemInput,
-  ExpirationSource,
-  InventoryItem,
-  InventoryItemWithProduct,
-  Product,
-  ProductCategory,
-  ReceiptScanRecord,
-  ShelfLifeRules,
-  ShelfLifeSuggestion,
-  StorageLocation,
+import {
+  DEFAULT_COOKING_PREFERENCES,
+  type AddInventoryInput,
+  type CommitReceiptItemInput,
+  type CookingPreferences,
+  type CreateRecipeInput,
+  type ExpirationSource,
+  type GroceryListState,
+  type InventoryItem,
+  type InventoryItemWithProduct,
+  type ManualGroceryItem,
+  type Product,
+  type ProductCategory,
+  type ReceiptScanRecord,
+  type Recipe,
+  type RecipeIngredient,
+  type ShelfLifeRules,
+  type ShelfLifeSuggestion,
+  type StorageLocation,
+  type UpdateCookingPreferencesInput,
+  type UpdateGroceryListStateInput,
+  type UpdateRecipeInput,
+  type WeeklyPlanItem,
+  type WeeklyPlanItemWithRecipe,
 } from "./types.ts";
+
+function sanitizeStringList(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function sanitizeIngredients(list: unknown): RecipeIngredient[] {
+  if (!Array.isArray(list)) return [];
+  const out: RecipeIngredient[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<RecipeIngredient>;
+    const name = typeof raw.name === "string" ? raw.name.trim() : "";
+    const rawText = typeof raw.rawText === "string" ? raw.rawText.trim() : "";
+    if (!name && !rawText) continue;
+    const finalName = name || rawText;
+    const qty =
+      typeof raw.quantity === "number" && Number.isFinite(raw.quantity) && raw.quantity > 0
+        ? Math.round(raw.quantity * 1000) / 1000
+        : null;
+    const unit = typeof raw.unit === "string" && raw.unit.trim() ? raw.unit.trim() : null;
+    const notes = typeof raw.notes === "string" && raw.notes.trim() ? raw.notes.trim() : null;
+    const inferred = inferShelfLifeFromName(finalName);
+    const category = (raw.category ?? inferred.category) as ProductCategory;
+    out.push({
+      name: finalName,
+      quantity: qty,
+      unit,
+      notes,
+      category,
+      optional: Boolean(raw.optional),
+      rawText:
+        rawText ||
+        [qty !== null ? String(qty) : "", unit ?? "", finalName, notes ? `(${notes})` : ""]
+          .filter(Boolean)
+          .join(" "),
+    });
+  }
+  return out;
+}
+
+function sanitizeManualGroceryItems(list: unknown): ManualGroceryItem[] {
+  if (!Array.isArray(list)) return [];
+  const out: ManualGroceryItem[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<ManualGroceryItem>;
+    const name = typeof raw.name === "string" ? raw.name.trim() : "";
+    if (!name) continue;
+    const inferred = inferShelfLifeFromName(name);
+    out.push({
+      id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : crypto.randomUUID(),
+      name,
+      quantity:
+        typeof raw.quantity === "number" && Number.isFinite(raw.quantity) && raw.quantity > 0
+          ? raw.quantity
+          : null,
+      unit: typeof raw.unit === "string" && raw.unit.trim() ? raw.unit.trim() : null,
+      category: (raw.category ?? inferred.category) as ProductCategory,
+      checked: Boolean(raw.checked),
+      notes: typeof raw.notes === "string" && raw.notes.trim() ? raw.notes.trim() : null,
+    });
+  }
+  return out;
+}
 
 function attachProductAndFreshness(
   item: InventoryItem,
@@ -614,20 +702,386 @@ export function createPantryRepository(store: PantryDataStore) {
     return { items: createdItems, scan };
   }
 
-  async function exportAllData() {
-    const [products, inventory, receiptScans] = await Promise.all([
-      listProducts(),
-      listInventory(),
-      listReceiptScans(50),
+  async function listRecipes(options?: {
+    query?: string;
+    category?: string;
+    favoriteOnly?: boolean;
+  }): Promise<Recipe[]> {
+    let recipes = await store.getAllRecipes();
+
+    if (options?.favoriteOnly) {
+      recipes = recipes.filter((r) => r.isFavorite);
+    }
+
+    if (options?.category && options.category.trim() && options.category !== "all") {
+      const target = options.category.trim().toLowerCase();
+      recipes = recipes.filter((r) => r.categories.some((c) => c.toLowerCase() === target));
+    }
+
+    if (options?.query && options.query.trim()) {
+      const tokens = normalizeName(options.query).split(" ").filter(Boolean);
+      recipes = recipes.filter((r) => {
+        const haystack = [
+          r.title,
+          r.description ?? "",
+          r.notes ?? "",
+          r.sourceName ?? "",
+          ...r.categories,
+          ...r.ingredients.map((i) => `${i.name} ${i.rawText}`),
+        ]
+          .join(" ")
+          .toLowerCase();
+        return tokens.every((token) => haystack.includes(token));
+      });
+    }
+
+    return recipes;
+  }
+
+  async function getRecipeById(id: string): Promise<Recipe | null> {
+    return store.getRecipeById(id);
+  }
+
+  async function createRecipe(input: CreateRecipeInput): Promise<Recipe> {
+    const title = input.title?.trim();
+    if (!title) {
+      throw new Error("Recipe title is required");
+    }
+
+    const now = new Date().toISOString();
+    const servings =
+      typeof input.servings === "number" && Number.isFinite(input.servings) && input.servings > 0
+        ? Math.round(input.servings)
+        : 2;
+
+    const recipe: Recipe = {
+      id: crypto.randomUUID(),
+      title,
+      description: input.description?.trim() || null,
+      categories: sanitizeStringList(input.categories),
+      servings,
+      prepMinutes:
+        typeof input.prepMinutes === "number" && Number.isFinite(input.prepMinutes) && input.prepMinutes >= 0
+          ? Math.round(input.prepMinutes)
+          : null,
+      cookMinutes:
+        typeof input.cookMinutes === "number" && Number.isFinite(input.cookMinutes) && input.cookMinutes >= 0
+          ? Math.round(input.cookMinutes)
+          : null,
+      ingredients: sanitizeIngredients(input.ingredients),
+      instructions: Array.isArray(input.instructions)
+        ? input.instructions
+            .filter((s): s is string => typeof s === "string")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [],
+      sourceType: input.sourceType ?? "manual",
+      sourceUrl: input.sourceUrl?.trim() || null,
+      sourceName: input.sourceName?.trim() || null,
+      isFavorite: Boolean(input.isFavorite),
+      notes: input.notes?.trim() || null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await store.insertRecipe(recipe);
+    return recipe;
+  }
+
+  async function updateRecipe(id: string, updates: UpdateRecipeInput): Promise<Recipe | null> {
+    const existing = await store.getRecipeById(id);
+    if (!existing) return null;
+
+    const nextTitle = updates.title !== undefined ? updates.title.trim() : existing.title;
+    if (!nextTitle) {
+      throw new Error("Recipe title is required");
+    }
+
+    const updated: Recipe = {
+      ...existing,
+      title: nextTitle,
+      description:
+        updates.description !== undefined
+          ? updates.description?.trim() || null
+          : existing.description,
+      categories:
+        updates.categories !== undefined
+          ? sanitizeStringList(updates.categories)
+          : existing.categories,
+      servings:
+        updates.servings !== undefined && Number.isFinite(updates.servings) && updates.servings > 0
+          ? Math.round(updates.servings)
+          : existing.servings,
+      prepMinutes:
+        updates.prepMinutes !== undefined
+          ? updates.prepMinutes !== null && Number.isFinite(updates.prepMinutes) && updates.prepMinutes >= 0
+            ? Math.round(updates.prepMinutes)
+            : null
+          : existing.prepMinutes,
+      cookMinutes:
+        updates.cookMinutes !== undefined
+          ? updates.cookMinutes !== null && Number.isFinite(updates.cookMinutes) && updates.cookMinutes >= 0
+            ? Math.round(updates.cookMinutes)
+            : null
+          : existing.cookMinutes,
+      ingredients:
+        updates.ingredients !== undefined
+          ? sanitizeIngredients(updates.ingredients)
+          : existing.ingredients,
+      instructions:
+        updates.instructions !== undefined
+          ? updates.instructions
+              .filter((s): s is string => typeof s === "string")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : existing.instructions,
+      sourceType: updates.sourceType ?? existing.sourceType,
+      sourceUrl:
+        updates.sourceUrl !== undefined ? updates.sourceUrl?.trim() || null : existing.sourceUrl,
+      sourceName:
+        updates.sourceName !== undefined ? updates.sourceName?.trim() || null : existing.sourceName,
+      isFavorite: updates.isFavorite !== undefined ? Boolean(updates.isFavorite) : existing.isFavorite,
+      notes: updates.notes !== undefined ? updates.notes?.trim() || null : existing.notes,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await store.updateRecipeRow(updated);
+    return updated;
+  }
+
+  async function deleteRecipe(id: string): Promise<boolean> {
+    return store.deleteRecipeById(id);
+  }
+
+  async function getCookingPreferences(): Promise<CookingPreferences> {
+    const existing = await store.getCookingPreferences();
+    if (existing) return existing;
+    return {
+      ...DEFAULT_COOKING_PREFERENCES,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  async function updateCookingPreferences(
+    updates: UpdateCookingPreferencesInput
+  ): Promise<CookingPreferences> {
+    const existing = await getCookingPreferences();
+    const cookSessionsPerWeek =
+      updates.cookSessionsPerWeek !== undefined &&
+      Number.isFinite(updates.cookSessionsPerWeek) &&
+      updates.cookSessionsPerWeek > 0
+        ? Math.min(14, Math.round(updates.cookSessionsPerWeek))
+        : existing.cookSessionsPerWeek;
+    const mealsPerSession =
+      updates.mealsPerSession !== undefined &&
+      Number.isFinite(updates.mealsPerSession) &&
+      updates.mealsPerSession > 0
+        ? Math.min(12, Math.round(updates.mealsPerSession))
+        : existing.mealsPerSession;
+
+    const next: CookingPreferences = {
+      preferredStores:
+        updates.preferredStores !== undefined
+          ? sanitizeStringList(updates.preferredStores)
+          : existing.preferredStores,
+      cookSessionsPerWeek,
+      mealsPerSession,
+      defaultRecipesPerWeek:
+        updates.defaultRecipesPerWeek !== undefined &&
+        Number.isFinite(updates.defaultRecipesPerWeek) &&
+        updates.defaultRecipesPerWeek > 0
+          ? Math.min(14, Math.round(updates.defaultRecipesPerWeek))
+          : existing.defaultRecipesPerWeek,
+      defaultServingsPerRecipe:
+        updates.defaultServingsPerRecipe !== undefined &&
+        Number.isFinite(updates.defaultServingsPerRecipe) &&
+        updates.defaultServingsPerRecipe > 0
+          ? Math.min(12, Math.round(updates.defaultServingsPerRecipe))
+          : existing.defaultServingsPerRecipe,
+      dietaryPreferences:
+        updates.dietaryPreferences !== undefined
+          ? sanitizeStringList(updates.dietaryPreferences)
+          : existing.dietaryPreferences,
+      dislikedIngredients:
+        updates.dislikedIngredients !== undefined
+          ? sanitizeStringList(updates.dislikedIngredients)
+          : existing.dislikedIngredients,
+      cuisinePreferences:
+        updates.cuisinePreferences !== undefined
+          ? sanitizeStringList(updates.cuisinePreferences)
+          : existing.cuisinePreferences,
+      maxCookMinutes:
+        updates.maxCookMinutes !== undefined
+          ? updates.maxCookMinutes !== null &&
+            Number.isFinite(updates.maxCookMinutes) &&
+            updates.maxCookMinutes > 0
+            ? Math.round(updates.maxCookMinutes)
+            : null
+          : existing.maxCookMinutes,
+      prioritizePantry:
+        updates.prioritizePantry !== undefined
+          ? Boolean(updates.prioritizePantry)
+          : existing.prioritizePantry,
+      customNotes:
+        updates.customNotes !== undefined
+          ? updates.customNotes?.trim() || null
+          : existing.customNotes,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await store.upsertCookingPreferences(next);
+    return next;
+  }
+
+  async function listWeeklyPlan(): Promise<WeeklyPlanItemWithRecipe[]> {
+    const [planItems, recipes] = await Promise.all([
+      store.getWeeklyPlanItems(),
+      store.getAllRecipes(),
     ]);
+    const recipeMap = new Map<string, Recipe>();
+    for (const r of recipes) {
+      recipeMap.set(r.id, r);
+    }
+
+    const attached: WeeklyPlanItemWithRecipe[] = [];
+    for (const entry of planItems) {
+      const recipe = recipeMap.get(entry.recipeId);
+      if (!recipe) continue;
+      attached.push({ ...entry, recipe });
+    }
+    return attached;
+  }
+
+  async function addRecipeToWeeklyPlan(input: {
+    recipeId: string;
+    servings?: number;
+    label?: string | null;
+  }): Promise<WeeklyPlanItemWithRecipe> {
+    const recipe = await store.getRecipeById(input.recipeId);
+    if (!recipe) {
+      throw new Error("Recipe not found");
+    }
+
+    const existing = await store.getWeeklyPlanItems();
+    const prefs = await getCookingPreferences();
+    const servings =
+      typeof input.servings === "number" && Number.isFinite(input.servings) && input.servings > 0
+        ? Math.round(input.servings)
+        : recipe.servings || prefs.defaultServingsPerRecipe || 2;
+
+    const item: WeeklyPlanItem = {
+      id: crypto.randomUUID(),
+      recipeId: recipe.id,
+      servings,
+      label: input.label?.trim() || null,
+      cooked: false,
+      position: existing.length,
+      createdAt: new Date().toISOString(),
+    };
+
+    await store.insertWeeklyPlanItem(item);
+    return { ...item, recipe };
+  }
+
+  async function updateWeeklyPlanItem(
+    id: string,
+    updates: Partial<{ servings: number; label: string | null; cooked: boolean; position: number }>
+  ): Promise<WeeklyPlanItemWithRecipe | null> {
+    const existing = await store.getWeeklyPlanItemById(id);
+    if (!existing) return null;
+    const recipe = await store.getRecipeById(existing.recipeId);
+    if (!recipe) return null;
+
+    const updated: WeeklyPlanItem = {
+      ...existing,
+      servings:
+        updates.servings !== undefined && Number.isFinite(updates.servings) && updates.servings > 0
+          ? Math.round(updates.servings)
+          : existing.servings,
+      label: updates.label !== undefined ? updates.label?.trim() || null : existing.label,
+      cooked: updates.cooked !== undefined ? Boolean(updates.cooked) : existing.cooked,
+      position:
+        updates.position !== undefined && Number.isFinite(updates.position)
+          ? Math.round(updates.position)
+          : existing.position,
+    };
+
+    await store.updateWeeklyPlanItemRow(updated);
+    return { ...updated, recipe };
+  }
+
+  async function removeWeeklyPlanItem(id: string): Promise<boolean> {
+    return store.deleteWeeklyPlanItemById(id);
+  }
+
+  async function clearWeeklyPlan(): Promise<void> {
+    await store.clearWeeklyPlanItems();
+    const currentGrocery = await getGroceryListState();
+    await store.upsertGroceryListState({
+      checkedKeys: [],
+      alreadyHaveKeys: [],
+      manualItems: currentGrocery.manualItems.filter((m) => !m.checked),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  async function getGroceryListState(): Promise<GroceryListState> {
+    const existing = await store.getGroceryListState();
+    if (existing) return existing;
+    return {
+      checkedKeys: [],
+      alreadyHaveKeys: [],
+      manualItems: [],
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  async function updateGroceryListState(
+    updates: UpdateGroceryListStateInput
+  ): Promise<GroceryListState> {
+    const existing = await getGroceryListState();
+    const next: GroceryListState = {
+      checkedKeys:
+        updates.checkedKeys !== undefined
+          ? sanitizeStringList(updates.checkedKeys)
+          : existing.checkedKeys,
+      alreadyHaveKeys:
+        updates.alreadyHaveKeys !== undefined
+          ? sanitizeStringList(updates.alreadyHaveKeys)
+          : existing.alreadyHaveKeys,
+      manualItems:
+        updates.manualItems !== undefined
+          ? sanitizeManualGroceryItems(updates.manualItems)
+          : existing.manualItems,
+      updatedAt: new Date().toISOString(),
+    };
+    await store.upsertGroceryListState(next);
+    return next;
+  }
+
+  async function exportAllData() {
+    const [products, inventory, receiptScans, recipes, cookingPreferences, weeklyPlan, groceryListState] =
+      await Promise.all([
+        listProducts(),
+        listInventory(),
+        listReceiptScans(50),
+        listRecipes(),
+        getCookingPreferences(),
+        listWeeklyPlan(),
+        getGroceryListState(),
+      ]);
 
     return {
       exportedAt: new Date().toISOString(),
-      version: 1,
+      version: 2,
       storageMode: store.mode,
       products,
       inventory,
       receiptScans,
+      recipes,
+      cookingPreferences,
+      weeklyPlan,
+      groceryListState,
     };
   }
 
@@ -638,10 +1092,22 @@ export function createPantryRepository(store: PantryDataStore) {
         product?: Partial<Product>;
       }
     >;
-  }): Promise<{ productsImported: number; itemsImported: number }> {
+    recipes?: Partial<Recipe>[];
+    cookingPreferences?: Partial<CookingPreferences>;
+    weeklyPlan?: Array<Partial<WeeklyPlanItem>>;
+    groceryListState?: Partial<GroceryListState>;
+  }): Promise<{
+    productsImported: number;
+    itemsImported: number;
+    recipesImported: number;
+    weeklyPlanImported: number;
+  }> {
     const productIdMap = new Map<string, string>();
+    const recipeIdMap = new Map<string, string>();
     let productsImported = 0;
     let itemsImported = 0;
+    let recipesImported = 0;
+    let weeklyPlanImported = 0;
     const now = new Date().toISOString();
 
     if (Array.isArray(payload.products)) {
@@ -735,7 +1201,68 @@ export function createPantryRepository(store: PantryDataStore) {
       }
     }
 
-    return { productsImported, itemsImported };
+    if (Array.isArray(payload.recipes)) {
+      const existingRecipes = await store.getAllRecipes();
+      const existingByTitle = new Map<string, Recipe>();
+      for (const r of existingRecipes) {
+        existingByTitle.set(normalizeName(r.title), r);
+      }
+
+      for (const r of payload.recipes) {
+        const title = r.title?.trim();
+        if (!title) continue;
+        const existing = existingByTitle.get(normalizeName(title));
+        if (existing) {
+          if (r.id) recipeIdMap.set(r.id, existing.id);
+          continue;
+        }
+        const created = await createRecipe({
+          title,
+          description: r.description ?? null,
+          categories: r.categories ?? [],
+          servings: r.servings ?? 2,
+          prepMinutes: r.prepMinutes ?? null,
+          cookMinutes: r.cookMinutes ?? null,
+          ingredients: r.ingredients ?? [],
+          instructions: r.instructions ?? [],
+          sourceType: r.sourceType ?? "manual",
+          sourceUrl: r.sourceUrl ?? null,
+          sourceName: r.sourceName ?? null,
+          isFavorite: r.isFavorite ?? false,
+          notes: r.notes ?? null,
+        });
+        if (r.id) recipeIdMap.set(r.id, created.id);
+        existingByTitle.set(normalizeName(created.title), created);
+        recipesImported++;
+      }
+    }
+
+    if (payload.cookingPreferences && typeof payload.cookingPreferences === "object") {
+      await updateCookingPreferences(payload.cookingPreferences);
+    }
+
+    if (Array.isArray(payload.weeklyPlan)) {
+      for (const entry of payload.weeklyPlan) {
+        const mappedRecipeId = entry.recipeId
+          ? recipeIdMap.get(entry.recipeId) ?? entry.recipeId
+          : undefined;
+        if (!mappedRecipeId) continue;
+        const exists = await store.getRecipeById(mappedRecipeId);
+        if (!exists) continue;
+        await addRecipeToWeeklyPlan({
+          recipeId: mappedRecipeId,
+          servings: entry.servings ?? exists.servings,
+          label: entry.label ?? null,
+        });
+        weeklyPlanImported++;
+      }
+    }
+
+    if (payload.groceryListState && typeof payload.groceryListState === "object") {
+      await updateGroceryListState(payload.groceryListState);
+    }
+
+    return { productsImported, itemsImported, recipesImported, weeklyPlanImported };
   }
 
   async function seedSamplePantry(): Promise<InventoryItemWithProduct[]> {
@@ -843,6 +1370,20 @@ export function createPantryRepository(store: PantryDataStore) {
     exportAllData,
     importExportedData,
     seedSamplePantry,
+    listRecipes,
+    getRecipeById,
+    createRecipe,
+    updateRecipe,
+    deleteRecipe,
+    getCookingPreferences,
+    updateCookingPreferences,
+    listWeeklyPlan,
+    addRecipeToWeeklyPlan,
+    updateWeeklyPlanItem,
+    removeWeeklyPlanItem,
+    clearWeeklyPlan,
+    getGroceryListState,
+    updateGroceryListState,
   };
 }
 
@@ -869,3 +1410,17 @@ export const addReceiptItemsBatch = localRepo.addReceiptItemsBatch;
 export const exportAllData = localRepo.exportAllData;
 export const importExportedData = localRepo.importExportedData;
 export const seedSamplePantry = localRepo.seedSamplePantry;
+export const listRecipes = localRepo.listRecipes;
+export const getRecipeById = localRepo.getRecipeById;
+export const createRecipe = localRepo.createRecipe;
+export const updateRecipe = localRepo.updateRecipe;
+export const deleteRecipe = localRepo.deleteRecipe;
+export const getCookingPreferences = localRepo.getCookingPreferences;
+export const updateCookingPreferences = localRepo.updateCookingPreferences;
+export const listWeeklyPlan = localRepo.listWeeklyPlan;
+export const addRecipeToWeeklyPlan = localRepo.addRecipeToWeeklyPlan;
+export const updateWeeklyPlanItem = localRepo.updateWeeklyPlanItem;
+export const removeWeeklyPlanItem = localRepo.removeWeeklyPlanItem;
+export const clearWeeklyPlan = localRepo.clearWeeklyPlan;
+export const getGroceryListState = localRepo.getGroceryListState;
+export const updateGroceryListState = localRepo.updateGroceryListState;
