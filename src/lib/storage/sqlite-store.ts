@@ -1,10 +1,17 @@
 import type {
+  CookingPreferences,
   ExpirationSource,
+  GroceryListState,
   InventoryItem,
+  ManualGroceryItem,
   Product,
   ProductCategory,
   ReceiptScanRecord,
+  Recipe,
+  RecipeIngredient,
+  RecipeSourceType,
   StorageLocation,
+  WeeklyPlanItem,
 } from "../types.ts";
 import type { PantryDataStore } from "./types.ts";
 
@@ -50,6 +57,150 @@ interface ReceiptScanRow {
   purchased_at: string | null;
   item_count: number;
   created_at: string;
+}
+
+interface RecipeRow {
+  id: string;
+  title: string;
+  description: string | null;
+  categories: string;
+  servings: number;
+  prep_minutes: number | null;
+  cook_minutes: number | null;
+  ingredients: string;
+  instructions: string;
+  source_type: string;
+  source_url: string | null;
+  source_name: string | null;
+  is_favorite: number;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface CookingPreferencesRow {
+  id: string;
+  preferred_stores: string;
+  cook_sessions_per_week: number;
+  meals_per_session: number;
+  default_recipes_per_week: number;
+  default_servings_per_recipe: number;
+  dietary_preferences: string;
+  disliked_ingredients: string;
+  cuisine_preferences: string;
+  max_cook_minutes: number | null;
+  prioritize_pantry: number;
+  custom_notes: string | null;
+  updated_at: string;
+}
+
+interface WeeklyPlanItemRow {
+  id: string;
+  recipe_id: string;
+  servings: number;
+  label: string | null;
+  cooked: number;
+  position: number;
+  created_at: string;
+}
+
+interface GroceryListStateRow {
+  id: string;
+  checked_keys: string;
+  already_have_keys: string;
+  manual_items: string;
+  updated_at: string;
+}
+
+function parseJsonStringArray(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((x): x is string => typeof x === "string");
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function mapRecipe(row: RecipeRow): Recipe {
+  let ingredients: RecipeIngredient[] = [];
+  try {
+    const parsed = JSON.parse(row.ingredients);
+    if (Array.isArray(parsed)) {
+      ingredients = parsed as RecipeIngredient[];
+    }
+  } catch {
+    ingredients = [];
+  }
+
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    categories: parseJsonStringArray(row.categories),
+    servings: Number(row.servings) || 2,
+    prepMinutes: row.prep_minutes,
+    cookMinutes: row.cook_minutes,
+    ingredients,
+    instructions: parseJsonStringArray(row.instructions),
+    sourceType: (row.source_type as RecipeSourceType) || "manual",
+    sourceUrl: row.source_url,
+    sourceName: row.source_name,
+    isFavorite: Boolean(row.is_favorite),
+    notes: row.notes,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapCookingPreferences(row: CookingPreferencesRow): CookingPreferences {
+  return {
+    preferredStores: parseJsonStringArray(row.preferred_stores),
+    cookSessionsPerWeek: Number(row.cook_sessions_per_week) || 2,
+    mealsPerSession: Number(row.meals_per_session) || 2,
+    defaultRecipesPerWeek: Number(row.default_recipes_per_week) || 2,
+    defaultServingsPerRecipe: Number(row.default_servings_per_recipe) || 2,
+    dietaryPreferences: parseJsonStringArray(row.dietary_preferences),
+    dislikedIngredients: parseJsonStringArray(row.disliked_ingredients),
+    cuisinePreferences: parseJsonStringArray(row.cuisine_preferences),
+    maxCookMinutes: row.max_cook_minutes,
+    prioritizePantry: Boolean(row.prioritize_pantry),
+    customNotes: row.custom_notes,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapWeeklyPlanItem(row: WeeklyPlanItemRow): WeeklyPlanItem {
+  return {
+    id: row.id,
+    recipeId: row.recipe_id,
+    servings: Number(row.servings) || 2,
+    label: row.label,
+    cooked: Boolean(row.cooked),
+    position: Number(row.position) || 0,
+    createdAt: row.created_at,
+  };
+}
+
+function mapGroceryListState(row: GroceryListStateRow): GroceryListState {
+  let manualItems: ManualGroceryItem[] = [];
+  try {
+    const parsed = JSON.parse(row.manual_items);
+    if (Array.isArray(parsed)) {
+      manualItems = parsed as ManualGroceryItem[];
+    }
+  } catch {
+    manualItems = [];
+  }
+
+  return {
+    checkedKeys: parseJsonStringArray(row.checked_keys),
+    alreadyHaveKeys: parseJsonStringArray(row.already_have_keys),
+    manualItems,
+    updatedAt: row.updated_at,
+  };
 }
 
 function mapProduct(row: ProductRow): Product {
@@ -318,5 +469,232 @@ export const sqliteStore: PantryDataStore = {
       itemCount: Number(row.item_count),
       createdAt: row.created_at,
     }));
+  },
+
+  async getAllRecipes() {
+    const db = await loadDb();
+    const rows = db
+      .prepare("SELECT * FROM recipes ORDER BY is_favorite DESC, updated_at DESC")
+      .all() as unknown as RecipeRow[];
+    return rows.map(mapRecipe);
+  },
+
+  async getRecipeById(id: string) {
+    const db = await loadDb();
+    const row = db
+      .prepare("SELECT * FROM recipes WHERE id = ?")
+      .get(id) as unknown as RecipeRow | undefined;
+    return row ? mapRecipe(row) : null;
+  },
+
+  async insertRecipe(recipe: Recipe) {
+    const db = await loadDb();
+    db.prepare(
+      `
+      INSERT INTO recipes (
+        id, title, description, categories, servings, prep_minutes, cook_minutes,
+        ingredients, instructions, source_type, source_url, source_name,
+        is_favorite, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+    ).run(
+      recipe.id,
+      recipe.title,
+      recipe.description,
+      JSON.stringify(recipe.categories),
+      recipe.servings,
+      recipe.prepMinutes,
+      recipe.cookMinutes,
+      JSON.stringify(recipe.ingredients),
+      JSON.stringify(recipe.instructions),
+      recipe.sourceType,
+      recipe.sourceUrl,
+      recipe.sourceName,
+      recipe.isFavorite ? 1 : 0,
+      recipe.notes,
+      recipe.createdAt,
+      recipe.updatedAt
+    );
+  },
+
+  async updateRecipeRow(recipe: Recipe) {
+    const db = await loadDb();
+    db.prepare(
+      `
+      UPDATE recipes SET
+        title = ?,
+        description = ?,
+        categories = ?,
+        servings = ?,
+        prep_minutes = ?,
+        cook_minutes = ?,
+        ingredients = ?,
+        instructions = ?,
+        source_type = ?,
+        source_url = ?,
+        source_name = ?,
+        is_favorite = ?,
+        notes = ?,
+        updated_at = ?
+      WHERE id = ?
+    `
+    ).run(
+      recipe.title,
+      recipe.description,
+      JSON.stringify(recipe.categories),
+      recipe.servings,
+      recipe.prepMinutes,
+      recipe.cookMinutes,
+      JSON.stringify(recipe.ingredients),
+      JSON.stringify(recipe.instructions),
+      recipe.sourceType,
+      recipe.sourceUrl,
+      recipe.sourceName,
+      recipe.isFavorite ? 1 : 0,
+      recipe.notes,
+      recipe.updatedAt,
+      recipe.id
+    );
+  },
+
+  async deleteRecipeById(id: string) {
+    const db = await loadDb();
+    const result = db.prepare("DELETE FROM recipes WHERE id = ?").run(id);
+    return Number(result.changes) > 0;
+  },
+
+  async getCookingPreferences() {
+    const db = await loadDb();
+    const row = db
+      .prepare("SELECT * FROM cooking_preferences WHERE id = 'default'")
+      .get() as unknown as CookingPreferencesRow | undefined;
+    return row ? mapCookingPreferences(row) : null;
+  },
+
+  async upsertCookingPreferences(prefs: CookingPreferences) {
+    const db = await loadDb();
+    db.prepare(
+      `
+      INSERT INTO cooking_preferences (
+        id, preferred_stores, cook_sessions_per_week, meals_per_session,
+        default_recipes_per_week, default_servings_per_recipe,
+        dietary_preferences, disliked_ingredients, cuisine_preferences,
+        max_cook_minutes, prioritize_pantry, custom_notes, updated_at
+      ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        preferred_stores = excluded.preferred_stores,
+        cook_sessions_per_week = excluded.cook_sessions_per_week,
+        meals_per_session = excluded.meals_per_session,
+        default_recipes_per_week = excluded.default_recipes_per_week,
+        default_servings_per_recipe = excluded.default_servings_per_recipe,
+        dietary_preferences = excluded.dietary_preferences,
+        disliked_ingredients = excluded.disliked_ingredients,
+        cuisine_preferences = excluded.cuisine_preferences,
+        max_cook_minutes = excluded.max_cook_minutes,
+        prioritize_pantry = excluded.prioritize_pantry,
+        custom_notes = excluded.custom_notes,
+        updated_at = excluded.updated_at
+    `
+    ).run(
+      JSON.stringify(prefs.preferredStores),
+      prefs.cookSessionsPerWeek,
+      prefs.mealsPerSession,
+      prefs.defaultRecipesPerWeek,
+      prefs.defaultServingsPerRecipe,
+      JSON.stringify(prefs.dietaryPreferences),
+      JSON.stringify(prefs.dislikedIngredients),
+      JSON.stringify(prefs.cuisinePreferences),
+      prefs.maxCookMinutes,
+      prefs.prioritizePantry ? 1 : 0,
+      prefs.customNotes,
+      prefs.updatedAt
+    );
+  },
+
+  async getWeeklyPlanItems() {
+    const db = await loadDb();
+    const rows = db
+      .prepare("SELECT * FROM weekly_plan_items ORDER BY position ASC, created_at ASC")
+      .all() as unknown as WeeklyPlanItemRow[];
+    return rows.map(mapWeeklyPlanItem);
+  },
+
+  async getWeeklyPlanItemById(id: string) {
+    const db = await loadDb();
+    const row = db
+      .prepare("SELECT * FROM weekly_plan_items WHERE id = ?")
+      .get(id) as unknown as WeeklyPlanItemRow | undefined;
+    return row ? mapWeeklyPlanItem(row) : null;
+  },
+
+  async insertWeeklyPlanItem(item: WeeklyPlanItem) {
+    const db = await loadDb();
+    db.prepare(
+      `
+      INSERT INTO weekly_plan_items (id, recipe_id, servings, label, cooked, position, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `
+    ).run(
+      item.id,
+      item.recipeId,
+      item.servings,
+      item.label,
+      item.cooked ? 1 : 0,
+      item.position,
+      item.createdAt
+    );
+  },
+
+  async updateWeeklyPlanItemRow(item: WeeklyPlanItem) {
+    const db = await loadDb();
+    db.prepare(
+      `
+      UPDATE weekly_plan_items SET
+        servings = ?,
+        label = ?,
+        cooked = ?,
+        position = ?
+      WHERE id = ?
+    `
+    ).run(item.servings, item.label, item.cooked ? 1 : 0, item.position, item.id);
+  },
+
+  async deleteWeeklyPlanItemById(id: string) {
+    const db = await loadDb();
+    const result = db.prepare("DELETE FROM weekly_plan_items WHERE id = ?").run(id);
+    return Number(result.changes) > 0;
+  },
+
+  async clearWeeklyPlanItems() {
+    const db = await loadDb();
+    db.prepare("DELETE FROM weekly_plan_items").run();
+  },
+
+  async getGroceryListState() {
+    const db = await loadDb();
+    const row = db
+      .prepare("SELECT * FROM grocery_list_state WHERE id = 'default'")
+      .get() as unknown as GroceryListStateRow | undefined;
+    return row ? mapGroceryListState(row) : null;
+  },
+
+  async upsertGroceryListState(state: GroceryListState) {
+    const db = await loadDb();
+    db.prepare(
+      `
+      INSERT INTO grocery_list_state (id, checked_keys, already_have_keys, manual_items, updated_at)
+      VALUES ('default', ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        checked_keys = excluded.checked_keys,
+        already_have_keys = excluded.already_have_keys,
+        manual_items = excluded.manual_items,
+        updated_at = excluded.updated_at
+    `
+    ).run(
+      JSON.stringify(state.checkedKeys),
+      JSON.stringify(state.alreadyHaveKeys),
+      JSON.stringify(state.manualItems),
+      state.updatedAt
+    );
   },
 };

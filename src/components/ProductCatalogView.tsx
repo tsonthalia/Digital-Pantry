@@ -30,7 +30,11 @@ interface ProductCatalogViewProps {
   userEmail: string | null;
   onQuickAddProduct: (productName: string) => void;
   onOpenReceiptScanner: () => void;
-  onImported: (result: { productsImported: number; itemsImported: number }) => Promise<void>;
+  onImported: (result: {
+    productsImported: number;
+    itemsImported: number;
+    recipesImported?: number;
+  }) => Promise<void>;
 }
 
 export function ProductCatalogView({
@@ -63,6 +67,7 @@ export function ProductCatalogView({
       const data = (await res.json().catch(() => ({}))) as {
         productsImported?: number;
         itemsImported?: number;
+        recipesImported?: number;
         error?: string;
       };
       if (!res.ok) {
@@ -71,6 +76,7 @@ export function ProductCatalogView({
       await onImported({
         productsImported: data.productsImported ?? 0,
         itemsImported: data.itemsImported ?? 0,
+        recipesImported: data.recipesImported ?? 0,
       });
     } catch (err) {
       setImportError(err instanceof Error ? err.message : "Invalid JSON backup file.");

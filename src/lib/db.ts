@@ -66,6 +66,70 @@ function initializeSchema(db: DatabaseSync) {
       item_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
+
+    -- Recipe Book
+    CREATE TABLE IF NOT EXISTS recipes (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT,
+      categories TEXT NOT NULL DEFAULT '[]',
+      servings INTEGER NOT NULL DEFAULT 2,
+      prep_minutes INTEGER,
+      cook_minutes INTEGER,
+      ingredients TEXT NOT NULL DEFAULT '[]',
+      instructions TEXT NOT NULL DEFAULT '[]',
+      source_type TEXT NOT NULL DEFAULT 'manual',
+      source_url TEXT,
+      source_name TEXT,
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_recipes_favorite ON recipes(is_favorite);
+    CREATE INDEX IF NOT EXISTS idx_recipes_updated ON recipes(updated_at);
+
+    -- Personalization & Cooking Preferences (single row per local pantry)
+    CREATE TABLE IF NOT EXISTS cooking_preferences (
+      id TEXT PRIMARY KEY,
+      preferred_stores TEXT NOT NULL DEFAULT '[]',
+      cook_sessions_per_week INTEGER NOT NULL DEFAULT 2,
+      meals_per_session INTEGER NOT NULL DEFAULT 2,
+      default_recipes_per_week INTEGER NOT NULL DEFAULT 2,
+      default_servings_per_recipe INTEGER NOT NULL DEFAULT 2,
+      dietary_preferences TEXT NOT NULL DEFAULT '[]',
+      disliked_ingredients TEXT NOT NULL DEFAULT '[]',
+      cuisine_preferences TEXT NOT NULL DEFAULT '[]',
+      max_cook_minutes INTEGER,
+      prioritize_pantry INTEGER NOT NULL DEFAULT 1,
+      custom_notes TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    -- Active Weekly Meal Plan
+    CREATE TABLE IF NOT EXISTS weekly_plan_items (
+      id TEXT PRIMARY KEY,
+      recipe_id TEXT NOT NULL,
+      servings INTEGER NOT NULL DEFAULT 2,
+      label TEXT,
+      cooked INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (recipe_id) REFERENCES recipes(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_weekly_plan_recipe ON weekly_plan_items(recipe_id);
+    CREATE INDEX IF NOT EXISTS idx_weekly_plan_position ON weekly_plan_items(position);
+
+    -- Weekly Grocery List Check-off & Override State (single row per local pantry)
+    CREATE TABLE IF NOT EXISTS grocery_list_state (
+      id TEXT PRIMARY KEY,
+      checked_keys TEXT NOT NULL DEFAULT '[]',
+      already_have_keys TEXT NOT NULL DEFAULT '[]',
+      manual_items TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL
+    );
   `);
 }
 
