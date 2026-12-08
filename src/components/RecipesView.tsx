@@ -303,7 +303,7 @@ export function RecipesView({
                     onSelectRecipe(recipe);
                   }
                 }}
-                className="cursor-pointer rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs transition hover:border-stone-300 active:scale-[0.995]"
+                className="wrap-anywhere cursor-pointer rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs transition hover:border-stone-300 active:scale-[0.995]"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">

@@ -124,7 +124,7 @@ export function RecipeDetailSheet({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-[#FAF9F6] shadow-2xl sm:rounded-3xl"
+        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden wrap-anywhere rounded-t-3xl bg-[#FAF9F6] shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -285,7 +285,7 @@ export function RecipeDetailSheet({
                 return <div key={idx} className="space-y-2 border-t border-stone-100 pt-2 text-sm">
                   <p>{displayText}</p>
                   {item ? <>
-                    <select aria-label={`Inventory for ${displayText}`} value={item.id}
+                    <select className="max-w-full" aria-label={`Inventory for ${displayText}`} value={item.id}
                       onChange={e => setSelectedIds({...selectedIds, [idx]: e.target.value})}>
                       {cookingMatches.map(m => <option key={m.inventoryItemId} value={m.inventoryItemId}>
                         {m.productName} · {LOCATION_LABELS[m.location]} · {m.quantity} {m.unit}
