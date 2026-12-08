@@ -97,7 +97,13 @@ export function PantryApp({
   userEmail,
 }: PantryAppProps) {
   const router = useRouter();
-  const [items, setItems] = useState<InventoryItemWithProduct[]>(initialItems);
+  const [inventory, setItems] = useState<InventoryItemWithProduct[]>(initialItems);
+  const [pendingDeletes, setPendingDeletes] = useState<string[]>([]);
+  const inventoryRevision = useRef(0);
+  const items = useMemo(
+    () => inventory.filter((item) => !pendingDeletes.includes(item.id)),
+    [inventory, pendingDeletes]
+  );
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [recentScans, setRecentScans] = useState<ReceiptScanRecord[]>(initialScans);
   const [recipes, setRecipes] = useState<Recipe[]>(initialRecipes);
@@ -142,6 +148,7 @@ export function PantryApp({
   }, [toast]);
 
   const refreshData = useCallback(async () => {
+    let revision = inventoryRevision.current;
     const [invRes, prodRes, scanRes, recRes, prefRes, planRes] = await Promise.all([
       fetch("/api/inventory", { cache: "no-store" }),
       fetch("/api/products", { cache: "no-store" }),
@@ -166,7 +173,14 @@ export function PantryApp({
     }
 
     if (invRes.ok) {
-      const invData = (await invRes.json()) as { items: InventoryItemWithProduct[] };
+      let invData = (await invRes.json()) as { items: InventoryItemWithProduct[] };
+      // A delete can finish while an older inventory snapshot is in flight.
+      while (revision !== inventoryRevision.current) {
+        revision = inventoryRevision.current;
+        const latest = await fetch("/api/inventory", { cache: "no-store" });
+        if (!latest.ok) throw new Error("Failed to refresh inventory");
+        invData = await latest.json();
+      }
       setItems(invData.items);
     }
     if (prodRes.ok) {
@@ -459,9 +473,20 @@ export function PantryApp({
   }
 
   async function handleDelete(item: InventoryItemWithProduct) {
-    const res = await fetch(`/api/inventory/${item.id}`, { method: "DELETE" });
-    if (!res.ok) return;
-    await refreshData();
+    if (pendingDeletes.includes(item.id)) return;
+    setPendingDeletes((ids) => [...ids, item.id]);
+    setSelectedItem((selected) => selected?.id === item.id ? null : selected);
+    try {
+      const res = await fetch(`/api/inventory/${item.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Delete failed");
+      inventoryRevision.current += 1;
+      setItems((current) => current.filter((entry) => entry.id !== item.id));
+    } catch {
+      showToast(`Couldn't mark ${item.product.name} as used up. Try again.`);
+      return;
+    } finally {
+      setPendingDeletes((ids) => ids.filter((id) => id !== item.id));
+    }
     showToast(`Marked ${item.product.name} as used up`, {
       name: item.product.name,
       productId: item.productId,
@@ -1235,7 +1260,7 @@ export function PantryApp({
 
       {/* Toast Notification with Optional Undo */}
       {toast && (
-        <div className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] left-4 z-40 mx-auto max-w-md">
+        <div className="fixed right-4 bottom-[calc(7.5rem+env(safe-area-inset-bottom))] left-4 z-40 mx-auto max-w-md">
           <div className="flex items-center justify-between gap-3 rounded-2xl bg-stone-900 px-4 py-3 text-xs font-medium text-white shadow-lg">
             <span className="leading-snug">{toast.message}</span>
             {toast.undoInput && (
