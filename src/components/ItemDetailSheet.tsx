@@ -430,10 +430,7 @@ export function ItemDetailSheet({
           <div className="flex items-center gap-2.5 pt-1">
             <button
               type="button"
-              onClick={async () => {
-                await onDelete(item);
-                onClose();
-              }}
+              onClick={() => void onDelete(item)}
               className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
             >
               <Trash2 className="h-4 w-4" />
