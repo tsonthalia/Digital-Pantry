@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { AddItemSheet } from "./AddItemSheet";
 import { CookingPreferencesSheet } from "./CookingPreferencesSheet";
-import { useFeedbackContextSnapshot } from "./FeedbackContext";
 import { InventoryCard } from "./InventoryCard";
 import { ItemDetailSheet } from "./ItemDetailSheet";
 import { ProductCatalogView } from "./ProductCatalogView";
@@ -340,38 +339,6 @@ export function PantryApp({
     }
     return base.filter((i) => i.location === filter);
   }, [items, searchMatchesAllLocations, trimmedQuery, filter]);
-
-  const openSheet = addSheetOpen
-    ? "add_item"
-    : quickSpicesOpen
-    ? "quick_spices"
-    : receiptSheetOpen
-    ? "receipt_scanner"
-    : recipeImportOpen
-    ? "recipe_import"
-    : recipeGeneratorOpen
-    ? "recipe_generator"
-    : preferencesOpen
-    ? "cooking_preferences"
-    : selectedRecipe
-    ? "recipe_detail"
-    : selectedItem
-    ? "item_detail"
-    : "none";
-
-  useFeedbackContextSnapshot("pantry", {
-    activeTab,
-    filter,
-    searchActive: Boolean(trimmedQuery),
-    visibleCount: visibleItems.length,
-    totalItems: items.length,
-    totalProducts: products.length,
-    totalRecipes: recipes.length,
-    weeklyPlanCount: weeklyPlan.length,
-    expiringCount: counts.expiring,
-    openSheet,
-    ...(selectedItem ? { selectedItemLocation: selectedItem.location } : {}),
-  });
 
   async function handleAddItem(input: AddInventoryInput) {
     const res = await fetch("/api/inventory", {
