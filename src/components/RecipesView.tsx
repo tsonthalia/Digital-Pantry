@@ -155,7 +155,7 @@ export function RecipesView({
             className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
           >
             <Download className="h-3.5 w-3.5 text-[#1B4332]" />
-            Import Link / Text
+            Import Recipe
           </button>
           <button
             type="button"
@@ -264,7 +264,7 @@ export function RecipesView({
               className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-stone-200 bg-stone-50 px-4 py-2.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
             >
               <Download className="h-4 w-4" />
-              Import from Link / Text
+              Import Recipe
             </button>
           </div>
         </div>

@@ -1,12 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolvePantryContext } from "@/lib/pantry-context";
-import { importRecipeFromText, importRecipeFromUrl } from "@/lib/recipe-importer";
+import { importRecipeFromPhoto, importRecipeFromText, importRecipeFromUrl } from "@/lib/recipe-importer";
 
 export async function POST(request: NextRequest) {
   try {
     const ctx = await resolvePantryContext();
     if (!ctx) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    if (request.headers.get("content-type")?.startsWith("multipart/form-data")) {
+      const image = (await request.formData()).get("image");
+      if (!(image instanceof File) || !image.size || !["image/jpeg", "image/png", "image/webp"].includes(image.type)) {
+        return NextResponse.json({ error: "Choose a JPEG, PNG or WebP image." }, { status: 400 });
+      }
+      if (image.size > 10 * 1024 * 1024) {
+        return NextResponse.json({ error: "Choose an image smaller than 10 MB." }, { status: 413 });
+      }
+      const result = await importRecipeFromPhoto({
+        mimeType: image.type,
+        data: Buffer.from(await image.arrayBuffer()).toString("base64"),
+      });
+      return NextResponse.json(result);
     }
 
     const body = (await request.json()) as {
