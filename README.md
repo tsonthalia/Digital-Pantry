@@ -84,3 +84,16 @@ Signed-in users see a floating **Feedback** pill that opens a bottom sheet to re
 - `npm test` — Run shelf-life, repository, backup, and auth unit tests
 - `npm run typecheck` — TypeScript check
 - `npm run build` — Production build
+### Automatically open Codex PRs for website feedback
+
+The [feedback workflow](.github/workflows/feedback-codex.yml) starts when the website creates a GitHub issue, including when the issue is created without the `feedback` label. It checks that the issue author is the repository owner by default. If the website's GitHub token belongs to another account, set the repository Actions variable `FEEDBACK_ISSUE_AUTHOR` to that account's GitHub login and grant that account write access for the Codex Action.
+
+1. Under **Settings → Secrets and variables → Actions**, add `OPENAI_API_KEY` from an OpenAI API project with billing enabled.
+2. Add `FEEDBACK_PUBLISH_TOKEN`. Use a fine-grained GitHub token scoped to Digital Pantry with **Contents** and **Pull requests** read/write and **Issues** read. This is separate from the website's issue-creation token.
+3. Land the workflows on the default branch and submit a small website suggestion. Under **Actions → Implement website feedback with Codex**, the run summary links to the draft PR. Use **Run workflow** with an issue number to retry an open issue. The workflow skips issues that already have a PR.
+
+Each draft runs the [project checks](.github/workflows/checks.yml). Merging is manual. If GitHub is connected to Vercel, the PR branch can get a preview deployment and merging to the configured Production Branch deploys the app. If Vercel rejects the automated commit author, set `FEEDBACK_COMMIT_EMAIL` to a GitHub commit email associated with an account that has Vercel project access. Use a separate Supabase project or branch for Vercel Preview environment variables.
+
+Supabase changes can be proposed as versioned SQL under `supabase/migrations`. This repo does not apply those migrations on GitHub merges. Set up and verify migration history against the existing database before adding a migration deployment job. Test migrations on staging before coordinating them with the Vercel production release.
+
+The hosted Codex runner has its own configuration. Gemini's Vercel and Supabase connections do not carry over. For hosted runs, use project-scoped Vercel deployment diagnostics and a read-only Supabase development project connection if live context is needed. Production deployments and migrations use their own credentials outside the coding job.
