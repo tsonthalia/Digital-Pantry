@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  Camera,
   FileText,
   Link2,
   Loader2,
@@ -42,10 +43,11 @@ export function RecipeImportSheet({
   onClose,
   onSave,
 }: RecipeImportSheetProps) {
-  const [mode, setMode] = useState<"url" | "text" | "manual">(initialMode);
+  const [mode, setMode] = useState<"url" | "text" | "manual" | "photo">(initialMode);
   const [step, setStep] = useState<"input" | "review">("input");
 
   // Import inputs
+  const [photo, setPhoto] = useState<File | null>(null);
   const [urlInput, setUrlInput] = useState("");
   const [textInput, setTextInput] = useState("");
   const [importing, setImporting] = useState(false);
@@ -96,6 +98,7 @@ export function RecipeImportSheet({
 
     setMode(initialMode);
     setStep(initialMode === "manual" ? "review" : "input");
+    setPhoto(null);
     setUrlInput("");
     setTextInput("");
     setTitle("");
@@ -146,10 +149,15 @@ export function RecipeImportSheet({
           ? { mode: "url", url: urlInput.trim() }
           : { mode: "text", text: textInput.trim() };
 
+      const form = new FormData();
+      if (mode === "photo") {
+        if (!photo || photo.size > 10 * 1024 * 1024) throw new Error("Choose a recipe photo up to 10 MB.");
+        form.append("image", photo);
+      }
       const res = await fetch("/api/recipes/import", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        headers: mode === "photo" ? undefined : { "Content-Type": "application/json" },
+        body: mode === "photo" ? form : JSON.stringify(payload),
       });
       const data = (await res.json()) as {
         draft?: CreateRecipeInput;
@@ -287,7 +295,7 @@ export function RecipeImportSheet({
         {/* Mode Switcher (only when creating a new recipe) */}
         {!editingRecipe && (
           <div className="border-b border-stone-200/80 bg-white px-5 pb-3">
-            <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-stone-100 p-1">
+            <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-stone-100 p-1">
               <button
                 type="button"
                 onClick={() => {
@@ -320,6 +328,10 @@ export function RecipeImportSheet({
                 <FileText className="h-3.5 w-3.5" />
                 Paste Text
               </button>
+              <button type="button" onClick={() => { setMode("photo"); setStep("input"); setError(null); }}
+                className={`inline-flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold ${mode === "photo" ? "bg-white text-[#1B4332]" : "text-stone-500"}`}>
+                <Camera className="h-3.5 w-3.5" /> Photo
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -345,6 +357,26 @@ export function RecipeImportSheet({
           {error && (
             <div className="mb-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
               {error}
+            </div>
+          )}
+
+          {step === "input" && mode === "photo" && (
+            <div className="space-y-4 rounded-2xl border border-stone-200 bg-white p-4 text-sm">
+              <p>Take a photo or select a recipe image (JPEG, PNG or WebP, up to 10 MB).</p>
+              {(["Take photo", "Choose image"] as const).map(label => (
+                <label key={label} className="inline-block cursor-pointer rounded-xl border px-3 py-2 focus-within:ring-2">
+                  {label}
+                  <input type="file" className="sr-only" accept="image/jpeg,image/png,image/webp"
+                    capture={label === "Take photo" ? "environment" : undefined}
+                    onChange={e => { setPhoto(e.target.files?.[0] ?? null); setError(null); }} />
+                </label>
+              ))}
+              {photo && <p>{photo.name}</p>}
+              <p className="text-xs text-stone-500">Extracting sends this image to Gemini. Review the recipe before saving.</p>
+              <button type="button" disabled={importing || !photo} onClick={handleRunImport}
+                className="w-full rounded-xl bg-[#1B4332] py-3 font-semibold text-white disabled:opacity-50">
+                {importing ? "Reading photo…" : "Extract recipe"}
+              </button>
             </div>
           )}
 
