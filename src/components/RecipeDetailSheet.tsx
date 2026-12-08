@@ -28,6 +28,8 @@ interface RecipeDetailSheetProps {
   recipe: Recipe | null;
   inventory: InventoryItemWithProduct[];
   isPlanned: boolean;
+  onUseAll: (item: InventoryItemWithProduct) => Promise<void>;
+  onOpenItem: (item: InventoryItemWithProduct) => Promise<void>;
   onClose: () => void;
   onEdit: (recipe: Recipe) => void;
   onDelete: (id: string) => Promise<void>;
@@ -40,6 +42,8 @@ export function RecipeDetailSheet({
   recipe,
   inventory,
   isPlanned,
+  onUseAll,
+  onOpenItem,
   onClose,
   onEdit,
   onDelete,
@@ -47,6 +51,9 @@ export function RecipeDetailSheet({
   onAddToWeeklyPlan,
   onSaveToBook,
 }: RecipeDetailSheetProps) {
+  const [cooking, setCooking] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Record<number, string>>({});
+  const [notice, setNotice] = useState("");
   const [targetServings, setTargetServings] = useState(2);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -56,6 +63,9 @@ export function RecipeDetailSheet({
     if (recipe) {
       setTargetServings(recipe.servings || 2);
       setCompletedSteps([]);
+      setCooking(false);
+      setSelectedIds({});
+      setNotice("");
       setConfirmDelete(false);
     }
   }, [recipe]);
@@ -69,6 +79,7 @@ export function RecipeDetailSheet({
         ing,
         displayText: formatScaledIngredient(ing, recipe.servings, targetServings),
         activeMatches: active,
+        cookingMatches: active.filter(m => m.location !== "freezer").sort((a,b) => Number(b.location === "fridge") - Number(a.location === "fridge")),
         expiredMatches: expired,
       };
     });
@@ -261,6 +272,49 @@ export function RecipeDetailSheet({
                 {missingCount} to buy
               </span>
             </div>
+          </div>
+
+          <div className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4">
+            <button type="button" className="font-semibold text-[#1B4332]" aria-expanded={cooking}
+              onClick={() => setCooking(!cooking)}>{cooking ? "Finish cooking" : "Cook this recipe"}</button>
+            {cooking && <>
+              <p className="text-sm">Choose the item you used for each ingredient.</p>
+              {ingredientRows.map(({idx, displayText, cookingMatches}) => {
+                const selected = cookingMatches.find(m => m.inventoryItemId === selectedIds[idx]) ?? cookingMatches[0];
+                const item = inventory.find(i => i.id === selected?.inventoryItemId);
+                return <div key={idx} className="space-y-2 border-t border-stone-100 pt-2 text-sm">
+                  <p>{displayText}</p>
+                  {item ? <>
+                    <select aria-label={`Inventory for ${displayText}`} value={item.id}
+                      onChange={e => setSelectedIds({...selectedIds, [idx]: e.target.value})}>
+                      {cookingMatches.map(m => <option key={m.inventoryItemId} value={m.inventoryItemId}>
+                        {m.productName} · {LOCATION_LABELS[m.location]} · {m.quantity} {m.unit}
+                        {m.daysUntilExpiration !== null ? ` · expires in ${m.daysUntilExpiration}d` : ""}
+                      </option>)}
+                    </select>
+                    <div className="flex flex-wrap gap-3 text-xs font-semibold">
+                      <button disabled={busy} onClick={async () => {
+                        setBusy(true);
+                        setNotice("");
+                        try {
+                          if (!item.isOpened) await onOpenItem(item);
+                          setNotice(`Kept ${item.quantity} ${item.unit} of ${item.product.name}.`);
+                        } catch { setNotice("Could not record partial use. Check inventory before retrying."); }
+                        finally { setBusy(false); }
+                      }}>Used some · keep quantity{!item.isOpened && item.location === "pantry" && item.product.refrigerateAfterOpening ? " and refrigerate" : ""}</button>
+                      <button disabled={busy} className="text-rose-700" onClick={async () => {
+                        if (!window.confirm(`Remove all ${item.quantity} ${item.unit} of ${item.product.name} from ${LOCATION_LABELS[item.location]}?`)) return;
+                        setBusy(true);
+                        setNotice("");
+                        try { await onUseAll(item); }
+                        finally { setBusy(false); }
+                      }}>Used all · remove item</button>
+                    </div>
+                  </> : <p className="text-stone-500">No matching pantry or fridge item.</p>}
+                </div>;
+              })}
+              <p role="status" className="text-sm">{notice}</p>
+            </>}
           </div>
 
           {/* Ingredients */}

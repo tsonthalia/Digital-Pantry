@@ -415,7 +415,10 @@ export function PantryApp({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "open" }),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      showToast("Could not open item");
+      return false;
+    }
     const data = (await res.json()) as {
       item: InventoryItemWithProduct;
       movedToFridge: boolean;
@@ -427,6 +430,7 @@ export function PantryApp({
         data.item.daysUntilExpiration
       )})`
     );
+    return true;
   }
 
   async function handleMoveLocation(
@@ -1248,7 +1252,7 @@ export function PantryApp({
                     item={item}
                     onSelect={(it) => setSelectedItem(it)}
                     onAdjustQuantity={handleAdjustQuantity}
-                    onMarkOpened={handleMarkOpened}
+                    onMarkOpened={async item => { await handleMarkOpened(item); }}
                     onMoveLocation={handleMoveLocation}
                   />
                 ))}
@@ -1381,13 +1385,17 @@ export function PantryApp({
         item={selectedItem}
         onClose={() => setSelectedItem(null)}
         onSaveItem={handleSaveItem}
-        onMarkOpened={handleMarkOpened}
+        onMarkOpened={async item => { await handleMarkOpened(item); }}
         onMoveLocation={handleMoveLocation}
         onDelete={handleDelete}
       />
 
       <RecipeDetailSheet
         recipe={selectedRecipe}
+        onUseAll={handleDelete}
+        onOpenItem={async item => {
+          if (!await handleMarkOpened(item)) throw new Error("Open failed");
+        }}
         inventory={items}
         isPlanned={
           selectedRecipe !== null &&
