@@ -377,27 +377,33 @@ export function PantryApp({
   }
 
   async function handleMarkOpened(item: InventoryItemWithProduct) {
-    const res = await fetch(`/api/inventory/${item.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "open" }),
-    });
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/inventory/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "open" }),
+      });
+      if (!res.ok) {
+        showToast("Could not open item");
+        return false;
+      }
+      const data = (await res.json()) as {
+        item: InventoryItemWithProduct;
+        movedToFridge: boolean;
+      };
+      inventoryRevision.current++;
+      setItems(items => items.map(current => current.id === item.id ? data.item : current));
+      const moveNote = data.movedToFridge ? " · Moved to Fridge" : "";
+      showToast(
+        `Opened ${data.item.product.name}${moveNote} (${formatCountdown(
+          data.item.daysUntilExpiration
+        )})`
+      );
+      return true;
+    } catch {
       showToast("Could not open item");
       return false;
     }
-    const data = (await res.json()) as {
-      item: InventoryItemWithProduct;
-      movedToFridge: boolean;
-    };
-    await refreshData();
-    const moveNote = data.movedToFridge ? " · Moved to Fridge" : "";
-    showToast(
-      `Opened ${data.item.product.name}${moveNote} (${formatCountdown(
-        data.item.daysUntilExpiration
-      )})`
-    );
-    return true;
   }
 
   async function handleMoveLocation(
