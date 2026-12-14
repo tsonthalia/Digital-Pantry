@@ -21,6 +21,7 @@ import {
 import {
   findPantryMatchesForIngredient,
   formatScaledIngredient,
+  isCookingWater,
 } from "@/lib/grocery-list";
 import { LOCATION_LABELS, type InventoryItemWithProduct, type Recipe } from "@/lib/types";
 
@@ -79,6 +80,7 @@ export function RecipeDetailSheet({
         ing,
         displayText: formatScaledIngredient(ing, recipe.servings, targetServings),
         activeMatches: active,
+        availableWater: isCookingWater(ing.name || ing.rawText),
         cookingMatches: active.filter(m => m.location !== "freezer").sort((a,b) => Number(b.location === "fridge") - Number(a.location === "fridge")),
         expiredMatches: expired,
       };
@@ -87,7 +89,7 @@ export function RecipeDetailSheet({
 
   if (!recipe) return null;
 
-  const haveCount = ingredientRows.filter((r) => r.activeMatches.length > 0).length;
+  const haveCount = ingredientRows.filter((r) => r.availableWater || r.activeMatches.length > 0).length;
   const missingCount = ingredientRows.length - haveCount;
   const totalMinutes = (recipe.prepMinutes ?? 0) + (recipe.cookMinutes ?? 0);
 
@@ -323,8 +325,8 @@ export function RecipeDetailSheet({
               Ingredients ({ingredientRows.length})
             </h3>
             <div className="divide-y divide-stone-100 rounded-2xl border border-stone-200/80 bg-white">
-              {ingredientRows.map(({ idx, ing, displayText, activeMatches, expiredMatches }) => {
-                const inPantry = activeMatches.length > 0;
+              {ingredientRows.map(({ idx, ing, displayText, activeMatches, expiredMatches, availableWater }) => {
+                const inPantry = availableWater || activeMatches.length > 0;
                 const primaryMatch = activeMatches[0];
                 return (
                   <div key={idx} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
@@ -351,7 +353,7 @@ export function RecipeDetailSheet({
                       </span>
                     ) : (
                       <span className="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-500">
-                        Need
+                        {availableWater ? "Available" : "Need"}
                       </span>
                     )}
                   </div>
