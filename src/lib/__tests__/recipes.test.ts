@@ -249,6 +249,8 @@ describe("recipe repository, preferences & weekly grocery matching (SQLite)", ()
       servings: 2,
       ingredients: [
         parseIngredientLine("4 cups chicken broth"),
+        parseIngredientLine("2 cups warm water"),
+        parseIngredientLine("1 cup coconut water"),
         parseIngredientLine("3 cloves garlic"),
         parseIngredientLine("1 bunch green onions"),
       ],
@@ -272,6 +274,9 @@ describe("recipe repository, preferences & weekly grocery matching (SQLite)", ()
       inventory,
       groceryState,
     });
+
+    assert.ok(!grocery.needToBuy.some(item => item.key === "water"));
+    assert.ok(grocery.needToBuy.some(item => item.key === "coconut water"));
 
     // Spinach + Chicken Broth are already in pantry
     const inPantryKeys = grocery.inPantry.map((i) => i.key);

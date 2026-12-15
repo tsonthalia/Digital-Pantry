@@ -298,6 +298,10 @@ export function normalizeUnit(unit: string | null | undefined): string | null {
   return UNIT_ALIASES[key] ?? key;
 }
 
+export function isCookingWater(name: string): boolean {
+  return /^(?:(?:tap|boiling|lukewarm|filtered) )?water$/.test(canonicalizeIngredientName(name));
+}
+
 function isBasicStaple(canonicalName: string): boolean {
   if (PANTRY_STAPLES.has(canonicalName)) return true;
   if (canonicalName === "salt and pepper" || canonicalName === "salt pepper") return true;
@@ -452,7 +456,7 @@ export function computeRecipePantryCoverage(
 
     totalCount++;
     const { active } = findPantryMatchesForIngredient(ing.name || ing.rawText, inventory);
-    if (active.length > 0) {
+    if (active.length > 0 || isCookingWater(key)) {
       haveCount++;
       ingredientMatches[key] = active;
       matchedIngredientNames.push(ing.name);
@@ -577,7 +581,7 @@ export function computeWeeklyGroceryList(params: {
       const cleanName = ing.name?.trim() || ing.rawText?.trim();
       if (!cleanName) continue;
       const key = canonicalizeIngredientName(cleanName);
-      if (!key) continue;
+      if (!key || isCookingWater(key)) continue;
 
       let entry = map.get(key);
       if (!entry) {
