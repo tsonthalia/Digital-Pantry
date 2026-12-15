@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState } from "react";
 import {
   BookmarkPlus,
@@ -12,6 +13,7 @@ import {
   Heart,
   Minus,
   Pencil,
+  Printer,
   Plus,
   ShoppingBag,
   Trash2,
@@ -159,6 +161,10 @@ export function RecipeDetailSheet({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            <button type="button" onClick={() => window.print()} aria-label="Print or save recipe as PDF"
+              title="Print or save recipe as PDF" className="rounded-xl p-2 text-stone-500 hover:bg-stone-100">
+              <Printer className="h-4 w-4" />
+            </button>
             <button
               type="button"
               onClick={() => void onToggleFavorite(recipe)}
@@ -466,6 +472,20 @@ export function RecipeDetailSheet({
           )}
         </div>
       </div>
+      {createPortal(
+        <article className="recipe-print">
+          <h1>{recipe.title}</h1>
+          {recipe.description && <p>{recipe.description}</p>}
+          <p>{targetServings} servings{recipe.prepMinutes ? ` · Prep ${recipe.prepMinutes} min` : ""}
+            {recipe.cookMinutes ? ` · Cook ${recipe.cookMinutes} min` : ""}</p>
+          <h2>Ingredients</h2>
+          <ul>{ingredientRows.map(({ idx, displayText }) => <li key={idx}>{displayText}</li>)}</ul>
+          <h2>Instructions</h2>
+          <ol>{recipe.instructions.map((step, idx) => <li key={idx}>{step}</li>)}</ol>
+          {recipe.notes && <><h2>Notes</h2><p>{recipe.notes}</p></>}
+          {(recipe.sourceName || recipe.sourceUrl) && <p>Source: {recipe.sourceUrl || recipe.sourceName}</p>}
+        </article>, document.body
+      )}
     </div>
   );
 }
