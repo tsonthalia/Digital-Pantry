@@ -14,6 +14,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { summarizeFeedback } from "@/lib/feedback-summary";
 import type { FeedbackCategory } from "@/lib/feedback";
 
 const HIDDEN_ROUTES = new Set(["/login", "/unlock"]);
@@ -344,7 +345,7 @@ export function FeedbackWidget() {
                       maxLength={160}
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Auto-generated from your message if left blank"
+                      placeholder={summarizeFeedback(message) || "Auto-generated from your message if left blank"}
                       className="w-full rounded-2xl border border-stone-200 bg-white px-3.5 py-2.5 text-base text-stone-900 placeholder:text-stone-400 focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/15 focus:outline-none sm:text-sm"
                     />
                   </div>

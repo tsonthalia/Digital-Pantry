@@ -58,6 +58,13 @@ describe("feedback GitHub issue helpers", () => {
     );
   });
 
+  it("generates a short title from the first sentence and trims at a word boundary", () => {
+    assert.equal(deriveIssueTitle("bug", "", "  Open button is slow. It takes several seconds."),
+      "[Bug] Open button is slow");
+    assert.equal(deriveIssueTitle("ux", "", "The shopping list should remember which ingredients were already checked yesterday"),
+      "[UX] The shopping list should remember which ingredients were...");
+  });
+
   it("builds deduplicated category and extra labels", () => {
     assert.deepEqual(getLabelsForCategory("bug", undefined), ["feedback", "bug"]);
     assert.deepEqual(getLabelsForCategory("feature", "triage, feedback, mobile"), [

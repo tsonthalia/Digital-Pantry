@@ -1,3 +1,5 @@
+import { summarizeFeedback } from "./feedback-summary.ts";
+
 export type FeedbackCategory = "bug" | "feature" | "ux";
 
 export interface GitHubRepoRef {
@@ -94,19 +96,7 @@ export function deriveIssueTitle(
     return full.length > 110 ? `${full.slice(0, 107).trimEnd()}...` : full;
   }
 
-  const firstLine =
-    message
-      .split(/\r?\n/)
-      .map((line) => line.replace(/\s+/g, " ").trim())
-      .find((line) => line.length > 0) ?? "User feedback";
-
-  const maxSummaryLen = 84;
-  const summary =
-    firstLine.length > maxSummaryLen
-      ? `${firstLine.slice(0, maxSummaryLen - 3).trimEnd()}...`
-      : firstLine;
-
-  return `${prefix} ${summary}`;
+  return `${prefix} ${summarizeFeedback(message) || "User feedback"}`;
 }
 
 export function getLabelsForCategory(
