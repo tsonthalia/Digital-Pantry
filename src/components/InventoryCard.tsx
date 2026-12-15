@@ -23,7 +23,7 @@ interface InventoryCardProps {
   item: InventoryItemWithProduct;
   onSelect: (item: InventoryItemWithProduct) => void;
   onAdjustQuantity: (item: InventoryItemWithProduct, delta: number) => void;
-  onMarkOpened: (item: InventoryItemWithProduct) => void;
+  onMarkOpened: (item: InventoryItemWithProduct) => Promise<void>;
   onMoveLocation: (item: InventoryItemWithProduct, toLocation: StorageLocation) => void;
 }
 
@@ -40,6 +40,7 @@ export function InventoryCard({
   onMarkOpened,
   onMoveLocation,
 }: InventoryCardProps) {
+  const [opening, setOpening] = useState(false);
   const [showMoveMenu, setShowMoveMenu] = useState(false);
 
   const otherLocations = (["fridge", "freezer", "pantry"] as StorageLocation[]).filter(
@@ -139,11 +140,16 @@ export function InventoryCard({
           {!item.isOpened && (
             <button
               type="button"
-              onClick={() => onMarkOpened(item)}
+              disabled={opening}
+              onClick={async () => {
+                setOpening(true);
+                try { await onMarkOpened(item); }
+                finally { setOpening(false); }
+              }}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 ring-1 ring-inset ring-emerald-200/80 transition hover:bg-emerald-100 active:scale-95"
             >
               <PackageOpen className="h-3.5 w-3.5" />
-              Open
+              {opening ? "Opening…" : "Open"}
             </button>
           )}
 
