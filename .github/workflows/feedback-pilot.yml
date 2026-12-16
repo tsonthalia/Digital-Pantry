@@ -1,0 +1,107 @@
+name: Pantry feedback pilot
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Approved issue number
+        required: true
+        type: number
+      publish:
+        description: Open one draft after validation
+        type: boolean
+        default: false
+  issues:
+    types: [opened]
+
+permissions: {}
+concurrency:
+  group: pantry-feedback-${{ inputs.issue || github.event.issue.number }}
+  cancel-in-progress: false
+
+env:
+  ISSUE: ${{ inputs.issue || github.event.issue.number }}
+  APPROVAL: ${{ vars.PANTRY_FEEDBACK_APPROVAL }}
+
+jobs:
+  gate:
+    if: >-
+      github.repository == 'tsonthalia/Digital-Pantry' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor_id == '5150904') ||
+       (github.event_name == 'issues' && vars.PANTRY_FEEDBACK_AUTO == 'true' &&
+        github.event.issue.user.id == 5150904 && github.event.sender.id == 5150904 &&
+        contains(github.event.issue.labels.*.name, 'feedback')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {contents: read, issues: read, pull-requests: read}
+    outputs:
+      base: ${{ steps.g.outputs.base }}
+      context: ${{ steps.g.outputs.context }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false, ref: '${{ github.sha }}'}
+      - id: g
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: python3 ops/feedback/worker.py gate
+
+  propose:
+    needs: gate
+    if: needs.gate.outputs.base != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {contents: read}
+    outputs:
+      choice: ${{ steps.model.outputs.choice }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: ops/feedback
+      - id: model
+        env:
+          CONTEXT: ${{ needs.gate.outputs.context }}
+          CODEX_MODEL: ${{ vars.PANTRY_CODEX_MODEL }}
+          CODEX_API_KEY: ${{ secrets.PANTRY_CODEX_API_KEY }}
+        run: python3 ops/feedback/worker.py propose
+
+  validate:
+    needs: [gate, propose]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {contents: read, issues: read}
+    outputs:
+      base: ${{ steps.tests.outputs.validated }}
+      digest: ${{ steps.tests.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {ref: main, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '24'}
+      - id: tests
+        env:
+          BASE: ${{ needs.gate.outputs.base }}
+          CHOICE: ${{ needs.propose.outputs.choice }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ops/feedback/worker.py validate
+
+  publish:
+    needs: [validate, propose]
+    if: >-
+      vars.PANTRY_FEEDBACK_PUBLISH == 'true' &&
+      (inputs.publish == true || (github.event_name == 'issues' && vars.PANTRY_FEEDBACK_AUTO == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {contents: write, issues: read, pull-requests: write}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: ops/feedback
+      - env:
+          BASE: ${{ needs.validate.outputs.base }}
+          DIGEST: ${{ needs.validate.outputs.digest }}
+          CHOICE: ${{ needs.propose.outputs.choice }}
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_ENABLED: ${{ vars.PANTRY_FEEDBACK_PUBLISH }}
+        run: python3 ops/feedback/worker.py publish
